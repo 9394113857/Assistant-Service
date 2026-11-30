@@ -17,6 +17,17 @@ LOGIN_REQUIRED_INTENTS = {
 }
 
 
+def guest_login_message(intent):
+    """Return a login prompt for private actions, or None for public intents."""
+    if intent == "add_to_cart":
+        return "Please log in to add products to your cart."
+    if intent == "view_cart":
+        return "Please log in to view your cart."
+    if intent in LOGIN_REQUIRED_INTENTS:
+        return "Please log in to access your orders and personalized recommendations."
+    return None
+
+
 def process_user_message(user_id, message):
     message = (message or "").strip()
     if not message:
@@ -67,15 +78,9 @@ def process_user_message(user_id, message):
         intent = "unknown"
 
     # Account-specific commerce actions must never execute for guest sessions.
-    if user_id is None and intent in LOGIN_REQUIRED_INTENTS:
-        if intent == "add_to_cart":
-            assistant_reply = "Please log in to add products to your cart."
-        elif intent == "view_cart":
-            assistant_reply = "Please log in to view your cart."
-        else:
-            assistant_reply = (
-                "Please log in to access your orders and personalized recommendations."
-            )
+    guest_reply = guest_login_message(intent) if user_id is None else None
+    if guest_reply:
+        assistant_reply = guest_reply
     else:
         handler = get_intent_handler(intent)
         assistant_reply = handler.handle(user_id=user_id, message=resolved_message)

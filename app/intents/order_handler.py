@@ -66,6 +66,19 @@ class OrderHandler(BaseIntentHandler):
                 )
         return "\n".join(lines)
 
+    def _latest_details(self, base, headers):
+        response = requests.get(base, headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT)
+        if response.status_code != 200:
+            return "Could not retrieve your recent orders. Please try again."
+        payload = response.json()
+        orders = payload.get("orders") if isinstance(payload, dict) else None
+        if not isinstance(orders, list) or not orders:
+            return "You have no orders to display."
+        latest = orders[0]
+        if not latest.get("order_id"):
+            return "Order service returned an invalid order record."
+        return self._details(base, headers, str(latest["order_id"]))
+
     def _details(self, base, headers, order_id):
         response = requests.get(
             f"{base}{order_id}", headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT

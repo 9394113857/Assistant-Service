@@ -100,6 +100,19 @@ class CheckoutHandler(BaseIntentHandler):
                 except (ValueError, AttributeError):
                     reason = "Checkout could not be completed."
                 return f"Checkout was not completed: {reason}"
+            if response.status_code == 503:
+                try:
+                    pending = response.json()
+                except (ValueError, AttributeError):
+                    pending = {}
+                if pending.get("status") == "processing":
+                    return (
+                        f"Checkout for order #{pending.get('order_id')} is still processing. "
+                        "No final order confirmation is available yet. Retry the same CONFIRM CHECKOUT "
+                        "message with the same contact and address; the backend uses a stable operation key "
+                        "to avoid deducting stock twice."
+                    )
+                return "Checkout is still being verified. Please retry the same confirmation shortly."
             if response.status_code != 201:
                 return "Checkout service could not place your order. Please try again later."
 

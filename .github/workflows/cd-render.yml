@@ -240,11 +240,13 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          RELEASE_TAG: ${{ env.CI_RELEASE_TAG }}
-          RELEASE_SHA: ${{ env.CI_RELEASE_SHA }}
           ACTOR: ${{ github.actor }}
         run: |
           set -euo pipefail
+
+          # Values were resolved and exported by Step 1 through GITHUB_ENV.
+          RELEASE_TAG="${CI_RELEASE_TAG:?Verified CI release tag is missing}"
+          RELEASE_SHA="${CI_RELEASE_SHA:?Verified CI release commit is missing}"
 
           echo "======================================"
           echo "🚀 ASSISTANT SERVICE DEPLOYMENT"

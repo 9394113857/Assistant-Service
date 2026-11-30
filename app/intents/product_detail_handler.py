@@ -9,8 +9,20 @@ from app.services.tool_router import PRODUCT_REQUEST_TIMEOUT
 PRODUCT_SERVICE_URL = os.getenv("PRODUCT_SERVICE_URL")
 
 
+def _format_price(value):
+    """Format a product price without adding Markdown styling."""
+    if value is None or value == "":
+        return "Not available"
+
+    try:
+        amount = float(re.sub(r"[^0-9.]", "", str(value).replace(",", "")))
+        return f"₹{amount:,.0f}" if amount.is_integer() else f"₹{amount:,.2f}"
+    except (TypeError, ValueError):
+        return str(value)
+
+
 def handle_product_detail_request(message: str) -> str:
-    """Return one matched product with its variant colors and per-color stock."""
+    """Return one matched product with plain-text details and variant stock."""
     if not PRODUCT_SERVICE_URL:
         return "Product service is not configured. Please check PRODUCT_SERVICE_URL."
 
@@ -23,7 +35,6 @@ def handle_product_detail_request(message: str) -> str:
         payload = response.json()
 
         if isinstance(payload, dict):
-            # Support either a single-product response or a wrapped catalogue.
             if isinstance(payload.get("products"), list):
                 products = payload["products"]
             else:
@@ -54,58 +65,57 @@ def handle_product_detail_request(message: str) -> str:
         product = max(matches, key=lambda item: len(str(item.get("name") or "")))
         name = str(product.get("name") or "Unknown product")
         lines = [
-            f"**{name}**",
-            f"- Price: ₹{float(product['price']):,.2f}".replace(".00", "")
-            if product.get("price") is not None
-            else "- Price: Not available",
+            name,
+            f"Price: {_format_price(product.get('price'))}",
         ]
 
-        category = product.get("category")
+        category = str(product.get("category") or "").strip()
         if category:
-            lines.append(f"- Category: {category}")
+            lines.append(f"Category: {category}")
 
         description = str(product.get("description") or "").strip()
-        if description:
-            lines.append(f"- Description: {description}")
+        lines.append(
+            f"Description: {description}"
+            if description
+            else "Description: Not provided in the product catalogue."
+        )
 
         variants = product.get("variants")
         if isinstance(variants, list) and variants:
-            lines.append("- Available color variants:")
+            lines.append("Available colors:")
             total_stock = 0
             stock_known = True
-            seen_variants = set()
+            seen_colors = set()
+
             for variant in variants:
                 if not isinstance(variant, dict):
                     continue
                 color = str(variant.get("color") or "").strip()
-                if not color:
+                if not color or color.casefold() in seen_colors:
                     continue
-                stock = variant.get("stock")
-                variant_id = variant.get("variant_id", variant.get("id"))
-                identity = (str(variant_id), color.casefold())
-                if identity in seen_variants:
-                    continue
-                seen_variants.add(identity)
+                seen_colors.add(color.casefold())
 
-                if isinstance(stock, int):
+                stock = variant.get("stock")
+                if isinstance(stock, int) and not isinstance(stock, bool):
                     total_stock += stock
                     stock_label = "Out of stock" if stock <= 0 else f"{stock} available"
                 else:
                     stock_known = False
                     stock_label = "Stock quantity not provided"
-                lines.append(f"  - {color}: {stock_label}")
 
-            if not seen_variants:
-                lines.append("  - Color variants are not listed for this product.")
+                lines.append(f"{color}: {stock_label}")
+
+            if not seen_colors:
+                lines.append("No color variants are listed for this product.")
             elif stock_known:
-                lines.append(f"- Total available stock across variants: {total_stock}")
+                lines.append(f"Total available stock: {total_stock}")
         else:
-            # Legacy product.color is retained for older catalogue records.
             legacy_color = str(product.get("color") or "").strip()
+            lines.append("Available colors:")
             if legacy_color:
-                lines.append(f"- Color: {legacy_color}")
+                lines.append(legacy_color)
             else:
-                lines.append("- Available colors: No color variants are listed.")
+                lines.append("No color variants are listed for this product.")
 
         return "\n".join(lines)
 

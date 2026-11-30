@@ -2,7 +2,7 @@ import unittest
 import requests
 from unittest.mock import patch
 
-from app.services.assistant_orchestrator import LOGIN_REQUIRED_INTENTS
+from app.services.assistant_orchestrator import LOGIN_REQUIRED_INTENTS, guest_login_message
 from app.services.intent_service import detect_intent
 from app.services.public_information_service import get_general_knowledge
 from app.services.followup_resolver import resolve_followup
@@ -190,6 +190,17 @@ class IntentServiceTests(unittest.TestCase):
         self.assertIn("show_orders", LOGIN_REQUIRED_INTENTS)
         self.assertIn("add_to_cart", LOGIN_REQUIRED_INTENTS)
         self.assertIn("view_cart", LOGIN_REQUIRED_INTENTS)
+
+    def test_guest_cart_actions_return_specific_login_prompts(self):
+        self.assertEqual(
+            guest_login_message("add_to_cart"),
+            "Please log in to add products to your cart.",
+        )
+        self.assertEqual(
+            guest_login_message("view_cart"),
+            "Please log in to view your cart.",
+        )
+        self.assertIsNone(guest_login_message("show_products"))
 
     def test_natural_language_greetings_and_about_are_recognized(self):
         self.assertEqual(detect_intent("hello bro")[0], "greeting")

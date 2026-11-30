@@ -10,28 +10,14 @@
 #
 # DEPLOYMENT STRATEGY
 #
-# 1. AUTOMATIC VERSION-TAG DEPLOYMENT
+# RELEASE-TAG DEPLOYMENT ONLY
 #    - A v* Git tag starts the CI workflow.
-#    - CD listens for completion of the complete CI workflow.
-#    - CI validation MUST succeed.
-#    - The Docker Build and Push job MUST also succeed.
-#    - Missing, skipped, cancelled, or failed Docker jobs are
-#      never accepted as a successful release.
-#    - CD verifies the CI and Docker job conclusions through the
-#      GitHub Actions jobs API before calling the Render hook.
-#    - The release tag must match the CI run commit and current
-#      main HEAD, preserving the existing release safety check.
-#    - CI publishes both the immutable version tag and the moving
-#      :latest Docker tag. Configure the Render image URL to use
-#      :latest so the deploy hook pulls the newly released image.
-#
-# 2. MANUAL DEPLOYMENT
-#    - Run this workflow from the Actions tab.
-#    - Deploys the latest main branch commit.
-#
-# 3. SCHEDULED DEPLOYMENT
-#    - Daily at 2:00 AM IST (20:30 UTC previous day).
-#    - Deploys the latest main branch commit.
+#    - CI validation and Docker Build/Push must both succeed.
+#    - CD verifies both job conclusions through the GitHub API.
+#    - The release tag must match the CI commit and current main
+#      HEAD before the Render deploy hook is called.
+#    - CI pushes the immutable version image first, then updates
+#      :latest. Render pulls :latest only after CD passes its gate.
 #
 # IMPORTANT:
 #    - A normal branch push, pull request, or non-version tag

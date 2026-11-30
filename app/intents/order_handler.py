@@ -1,8 +1,130 @@
+import re
+from urllib.parse import urlsplit, urlunsplit
+
+import requests
+from flask import request
+
 from app.intents.base_handler import BaseIntentHandler
-from app.services.tool_router import handle_order_request
+from app.services.tool_router import ORDER_SERVICE_URL, PRODUCT_REQUEST_TIMEOUT
+
+
+def _order_endpoint(path):
+    if not ORDER_SERVICE_URL:
+        return None
+    parsed = urlsplit(ORDER_SERVICE_URL.strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return None
+    return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
 
 
 class OrderHandler(BaseIntentHandler):
-
     def handle(self, user_id: int, message: str) -> str:
-        return handle_order_request(user_id)
+        if user_id is None:
+            return "Please log in to access your orders."
+        token = request.headers.get("Authorization")
+        if not token:
+            return "Your login session could not be verified. Please log in again."
+
+        base = _order_endpoint("/api/orders/")
+        if not base:
+            return "Order service is not configured. Please check ORDER_SERVICE_URL."
+        headers = {"Authorization": token}
+        text = (message or "").lower()
+
+        try:
+            if re.search(r"\b(cancel|cancellation)\b", text):
+                return self._cancel(base, headers, message)
+            detail_match = re.search(r"\border\s*#?\s*(\d+)\b", text)
+            if re.search(r"\b(details?|items?)\b", text) and detail_match:
+                return self._details(base, headers, detail_match.group(1))
+            return self._list(base, headers)
+        except requests.Timeout:
+            return "Order service took too long to respond. Please try again."
+        except requests.RequestException:
+            return "Order service is temporarily unavailable. Please try again later."
+        except (ValueError, TypeError):
+            return "Order service returned invalid data."
+
+    def _list(self, base, headers):
+        response = requests.get(base, headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT)
+        if response.status_code == 401:
+            return "Your session has expired. Please log in again."
+        if response.status_code != 200:
+            return "Could not fetch your orders. Please try again later."
+        payload = response.json()
+        orders = payload.get("orders") if isinstance(payload, dict) else None
+        if not isinstance(orders, list):
+            return "Order service returned an unexpected response."
+        if not orders:
+            return "You have no orders."
+        lines = ["Your recent orders:"]
+        for item in orders[:10]:
+            if isinstance(item, dict):
+                lines.append(
+                    f"- Order #{item.get('order_id')} | Status: {item.get('status')} "
+                    f"| Total: ₹{float(item.get('total_price') or 0):,.2f}"
+                )
+        return "\n".join(lines)
+
+    def _details(self, base, headers, order_id):
+        response = requests.get(
+            f"{base}{order_id}", headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT
+        )
+        if response.status_code in {401, 403, 404}:
+            return "That order could not be found for your account."
+        if response.status_code != 200:
+            return "Could not retrieve order details. Please try again."
+        order = response.json()
+        lines = [
+            f"Order #{order.get('order_id')} | Status: {order.get('status')}",
+            f"Total: ₹{float(order.get('total_price') or 0):,.2f}",
+            "Items:",
+        ]
+        for item in order.get("items", []):
+            lines.append(
+                f"- Product ID {item.get('product_id')} | Variant ID {item.get('variant_id')} "
+                f"| Quantity {item.get('quantity')} | Price ₹{float(item.get('price') or 0):,.2f}"
+            )
+        return "\n".join(lines)
+
+    def _cancel(self, base, headers, message):
+        explicit = re.search(r"\border\s*#?\s*(\d+)\b", message or "", re.I)
+        response = requests.get(base, headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT)
+        if response.status_code == 401:
+            return "Your session has expired. Please log in again."
+        if response.status_code != 200:
+            return "Could not retrieve your orders to identify the cancellation request."
+        payload = response.json()
+        orders = payload.get("orders") if isinstance(payload, dict) else None
+        if not isinstance(orders, list):
+            return "Order service returned an unexpected response."
+        if explicit:
+            selected = next(
+                (o for o in orders if str(o.get("order_id")) == explicit.group(1)),
+                None,
+            )
+        else:
+            selected = next(
+                (o for o in orders if o.get("status") == "placed"),
+                None,
+            )
+        if not selected:
+            return "I couldn't find an eligible placed order to cancel in your account."
+        order_id = selected.get("order_id")
+        if selected.get("status") != "placed":
+            return f"Order #{order_id} cannot be cancelled because its status is {selected.get('status')}."
+        cancel_response = requests.patch(
+            f"{base}{order_id}/cancel",
+            headers=headers,
+            timeout=PRODUCT_REQUEST_TIMEOUT,
+        )
+        if cancel_response.status_code == 401:
+            return "Your session has expired. Please log in again."
+        if cancel_response.status_code == 404:
+            return "That order could not be found for your account."
+        if cancel_response.status_code != 200:
+            return "The order could not be cancelled. Please check its status or contact support."
+        return (
+            f"Order #{order_id} has been cancelled. The order service confirmed the cancellation. "
+            "Please verify the product variant stock before assuming restoration is complete."
+        )

@@ -115,11 +115,11 @@ jobs:
       # --------------------------------------------------------
       # STEP 1: RESOLVE AND VERIFY A SUCCESSFUL DOCKER RELEASE
       # --------------------------------------------------------
-      # Release-triggered CD verifies the CI run that just completed.
-      # Manual/scheduled CD resolves the newest version-tag CI run.
-      # If the newest release attempt is not successful, stop rather
-      # than risk deploying an image whose :latest state is uncertain.
-      # In every case BOTH required jobs must have succeeded.
+      # Manual/scheduled runs scan actual Git tags and CI history.
+      # A matching branch name is not enough: both required jobs
+      # must succeed, and the run SHA must match the actual tag SHA.
+      # Branch runs with a colliding v* name have Docker skipped and
+      # are ignored. A real tag release with failed CI/Docker stops.
       - name: 🔎 Verify CI And Docker Release Jobs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -130,71 +130,135 @@ jobs:
         run: |
           set -euo pipefail
 
+          API_HEADERS=(
+            --header "Accept: application/vnd.github+json"
+            --header "Authorization: Bearer $GH_TOKEN"
+            --header "X-GitHub-Api-Version: 2022-11-28"
+          )
+
           if [ "$EVENT_NAME" = "workflow_run" ]; then
             CI_RUN_ID="$EVENT_CI_RUN_ID"
           else
-            echo "Resolving the newest version-tag CI run..."
-            LATEST_RELEASE=""
-            PAGE=1
+            echo "Loading actual version tags from GitHub..."
+            TAG_PAGE=1
+            TAG_NAMES_FILE="$(mktemp)"
+            : > "$TAG_NAMES_FILE"
 
-            # Ordinary branch pushes can be numerous, so search recent
-            # push runs in pages instead of assuming the latest release
-            # is always present on the first page.
-            while [ "$PAGE" -le 10 ]; do
-              RUNS_RESPONSE=$(curl \\
-                --silent \\
-                --show-error \\
-                --fail-with-body \\
-                --header "Accept: application/vnd.github+json" \\
-                --header "Authorization: Bearer $GH_TOKEN" \\
-                --header "X-GitHub-Api-Version: 2022-11-28" \\
-                "https://api.github.com/repos/$GH_REPOSITORY/actions/workflows/ci-render.yml/runs?event=push&per_page=100&page=$PAGE")
+            while true; do
+              TAGS_RESPONSE=$(curl --silent --show-error --fail-with-body "${API_HEADERS[@]}" \
+                "https://api.github.com/repos/$GH_REPOSITORY/tags?per_page=100&page=$TAG_PAGE")
 
-              LATEST_RELEASE=$(printf '%s' "$RUNS_RESPONSE" | jq -c '
-                [.workflow_runs[] | select(.head_branch | startswith("v"))]
-                | sort_by(.created_at)
-                | last // empty
-              ')
+              printf '%s' "$TAGS_RESPONSE" | jq -r '
+                .[]
+                | select(.name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+([.-].*)?$"))
+                | .name
+              ' >> "$TAG_NAMES_FILE"
 
-              if [ -n "$LATEST_RELEASE" ] && [ "$LATEST_RELEASE" != "null" ]; then
+              TAG_COUNT=$(printf '%s' "$TAGS_RESPONSE" | jq 'length')
+              if [ "$TAG_COUNT" -lt 100 ]; then
                 break
               fi
-
-              RUN_COUNT=$(printf '%s' "$RUNS_RESPONSE" | jq '.workflow_runs | length')
-              if [ "$RUN_COUNT" -lt 100 ]; then
-                break
-              fi
-
-              PAGE=$((PAGE + 1))
+              TAG_PAGE=$((TAG_PAGE + 1))
             done
 
-            if [ -z "$LATEST_RELEASE" ] || [ "$LATEST_RELEASE" = "null" ]; then
-              echo "❌ No version-tag CI run was found in the latest 1,000 push runs."
-              echo "Deployment stopped."
+            if [ ! -s "$TAG_NAMES_FILE" ]; then
+              echo "❌ No semantic version tags were found."
               exit 1
             fi
 
-            CI_RUN_ID=$(printf '%s' "$LATEST_RELEASE" | jq -r '.id')
-            RELEASE_CONCLUSION=$(printf '%s' "$LATEST_RELEASE" | jq -r '.conclusion // "missing"')
-            echo "Newest release CI run: $CI_RUN_ID"
-            echo "Newest release conclusion: $RELEASE_CONCLUSION"
+            echo "Scanning CI run history until the newest actual tag run is found..."
+            RUN_PAGE=1
+            SELECTED=false
 
-            if [ "$RELEASE_CONCLUSION" != "success" ]; then
-              echo "❌ The newest version-tag CI run did not succeed."
-              echo "Deployment stopped because the :latest image may be uncertain."
+            while true; do
+              RUNS_RESPONSE=$(curl --silent --show-error --fail-with-body "${API_HEADERS[@]}" \
+                "https://api.github.com/repos/$GH_REPOSITORY/actions/workflows/ci-render.yml/runs?event=push&per_page=100&page=$RUN_PAGE")
+
+              RUN_COUNT=$(printf '%s' "$RUNS_RESPONSE" | jq '.workflow_runs | length')
+              if [ "$RUN_COUNT" -eq 0 ]; then
+                break
+              fi
+
+              while IFS=$'\t' read -r CANDIDATE_ID CANDIDATE_REF CANDIDATE_SHA; do
+                [ -n "$CANDIDATE_ID" ] || continue
+
+                # head_branch alone cannot distinguish a branch named
+                # v1.2.3 from a tag. Require an actual tag with the same
+                # name AND commit before examining the run's jobs.
+                TAG_SHA=$(curl --silent --show-error --fail-with-body "${API_HEADERS[@]}" \
+                  "https://api.github.com/repos/$GH_REPOSITORY/git/ref/tags/$CANDIDATE_REF" \
+                  | jq -r '.object.sha // empty')
+
+                [ -n "$TAG_SHA" ] || continue
+                if [ "$TAG_SHA" != "$CANDIDATE_SHA" ]; then
+                  continue
+                fi
+
+                echo "Checking actual tag CI run $CANDIDATE_ID ($CANDIDATE_REF)..."
+                CANDIDATE_RUN=$(curl --silent --show-error --fail-with-body "${API_HEADERS[@]}" \
+                  "https://api.github.com/repos/$GH_REPOSITORY/actions/runs/$CANDIDATE_ID")
+                CANDIDATE_CONCLUSION=$(printf '%s' "$CANDIDATE_RUN" | jq -r '.conclusion // "missing"')
+
+                CANDIDATE_JOBS=$(curl --silent --show-error --fail-with-body "${API_HEADERS[@]}" \
+                  "https://api.github.com/repos/$GH_REPOSITORY/actions/runs/$CANDIDATE_ID/jobs?per_page=100")
+                CANDIDATE_CI=$(printf '%s' "$CANDIDATE_JOBS" | jq -r '
+                  [.jobs[] | select(.name == "🧪 Assistant Service CI")][0].conclusion // "missing"
+                ')
+                CANDIDATE_DOCKER=$(printf '%s' "$CANDIDATE_JOBS" | jq -r '
+                  [.jobs[] | select(.name == "🐳 Docker Build and Push")][0].conclusion // "missing"
+                ')
+
+                # A branch push can share a v* name with an actual tag.
+                # Its Docker job is skipped; ignore that branch run.
+                if [ "$CANDIDATE_DOCKER" = "skipped" ] && [ "$CANDIDATE_CI" = "success" ]; then
+                  continue
+                fi
+
+                # This is the newest actual tag run. Never silently fall
+                # back to an older release if this release did not pass.
+                if [ "$CANDIDATE_CONCLUSION" != "success" ] ||
+                   [ "$CANDIDATE_CI" != "success" ] ||
+                   [ "$CANDIDATE_DOCKER" != "success" ]; then
+                  echo "❌ Newest actual version-tag run did not complete both required jobs successfully."
+                  echo "Run: $CANDIDATE_ID | CI: $CANDIDATE_CI | Docker: $CANDIDATE_DOCKER | Overall: $CANDIDATE_CONCLUSION"
+                  exit 1
+                fi
+
+                CI_RUN_ID="$CANDIDATE_ID"
+                SELECTED=true
+                break
+              done < <(
+                printf '%s' "$RUNS_RESPONSE" | jq -r '
+                  .workflow_runs[]
+                  | select(.event == "push")
+                  | [.id, .head_branch, .head_sha]
+                  | @tsv
+                ' | while IFS=$'\t' read -r ID REF SHA; do
+                  if grep -Fxq "$REF" "$TAG_NAMES_FILE"; then
+                    printf '%s\t%s\t%s\n' "$ID" "$REF" "$SHA"
+                  fi
+                done
+              )
+
+              if [ "$SELECTED" = true ]; then
+                break
+              fi
+              if [ "$RUN_COUNT" -lt 100 ]; then
+                break
+              fi
+              RUN_PAGE=$((RUN_PAGE + 1))
+            done
+
+            rm -f "$TAG_NAMES_FILE"
+
+            if [ "$SELECTED" != true ]; then
+              echo "❌ No successful actual version-tag CI/Docker release was found."
               exit 1
             fi
           fi
 
-          echo "Checking CI workflow run: $CI_RUN_ID"
-
-          RUN_RESPONSE=$(curl \
-            --silent \
-            --show-error \
-            --fail-with-body \
-            --header "Accept: application/vnd.github+json" \
-            --header "Authorization: Bearer $GH_TOKEN" \
-            --header "X-GitHub-Api-Version: 2022-11-28" \
+          echo "Checking verified CI workflow run: $CI_RUN_ID"
+          RUN_RESPONSE=$(curl --silent --show-error --fail-with-body "${API_HEADERS[@]}" \
             "https://api.github.com/repos/$GH_REPOSITORY/actions/runs/$CI_RUN_ID")
 
           RELEASE_TAG=$(printf '%s' "$RUN_RESPONSE" | jq -r '.head_branch')
@@ -202,18 +266,25 @@ jobs:
           RUN_EVENT=$(printf '%s' "$RUN_RESPONSE" | jq -r '.event')
           RUN_CONCLUSION=$(printf '%s' "$RUN_RESPONSE" | jq -r '.conclusion')
 
-          if [[ ! "$RELEASE_TAG" =~ ^v[0-9] ]] || [ "$RUN_EVENT" != "push" ] || [ "$RUN_CONCLUSION" != "success" ]; then
-            echo "❌ Selected CI run is not a successful version-tag push."
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+([.-].*)?$ ]] ||
+             [ "$RUN_EVENT" != "push" ] ||
+             [ "$RUN_CONCLUSION" != "success" ]; then
+            echo "❌ Selected CI run is not a successful semantic version-tag push."
             exit 1
           fi
 
-          JOBS_RESPONSE=$(curl \
-            --silent \
-            --show-error \
-            --fail-with-body \
-            --header "Accept: application/vnd.github+json" \
-            --header "Authorization: Bearer $GH_TOKEN" \
-            --header "X-GitHub-Api-Version: 2022-11-28" \
+          TAG_RESPONSE=$(curl --silent --show-error --fail-with-body "${API_HEADERS[@]}" \
+            "https://api.github.com/repos/$GH_REPOSITORY/git/ref/tags/$RELEASE_TAG")
+          TAG_SHA=$(printf '%s' "$TAG_RESPONSE" | jq -r '.object.sha // empty')
+
+          if [ "$TAG_SHA" != "$RELEASE_SHA" ]; then
+            echo "❌ Git tag does not point to the selected CI run commit."
+            echo "Tag commit: ${TAG_SHA:-missing}"
+            echo "CI commit:  $RELEASE_SHA"
+            exit 1
+          fi
+
+          JOBS_RESPONSE=$(curl --silent --show-error --fail-with-body "${API_HEADERS[@]}" \
             "https://api.github.com/repos/$GH_REPOSITORY/actions/runs/$CI_RUN_ID/jobs?per_page=100")
 
           CI_RESULT=$(printf '%s' "$JOBS_RESPONSE" | jq -r '

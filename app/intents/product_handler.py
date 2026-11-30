@@ -32,12 +32,12 @@ class ProductHandler(BaseIntentHandler):
         if intent in {"product_detail", "product_price"}:
             # A product name should be present after follow-up resolution.
             generic_reference = re.search(
-                r"\\b(this|that|first|second|third|it)\\s+(?:product|item|one)\\b",
+                r"\b(this|that|first|second|third|it)\s+(?:product|item|one)\b",
                 message.lower(),
             )
             if generic_reference or not re.search(
-                r"\\b(laptop|phone|mobile|smartphone|tablet|camera|tv|monitor|printer|"
-                r"headphone|earbud|gaming|item-\\d+)\\b",
+                r"\b(laptop|phone|mobile|smartphone|tablet|camera|tv|monitor|printer|"
+                r"headphone|earbud|gaming|item-\d+)\b",
                 message.lower(),
             ):
                 return "Which product would you like details or pricing for? Please mention its name."

@@ -468,10 +468,21 @@ jobs:
       # STEP 5: WAIT FOR APPLICATION STARTUP
       # --------------------------------------------------------
       - name: ⏳ Wait For Application Startup
+        shell: bash
         run: |
-          echo "Waiting 30 seconds for Render startup..."
-          sleep 30
-          echo "Startup wait completed."
+          set -euo pipefail
+
+          echo "======================================"
+          echo "⏳ RENDER APPLICATION STARTUP COUNTDOWN"
+          echo "======================================"
+
+          for ((remaining=30; remaining>=1; remaining--)); do
+            echo "Waiting ${remaining} seconds for Render startup..."
+            sleep 1
+          done
+
+          echo "✅ Startup wait completed after 30 seconds."
+          echo "======================================"
 
       # --------------------------------------------------------
       # STEP 6: VERIFY APPLICATION HEALTH AND DEPLOYED BUILD

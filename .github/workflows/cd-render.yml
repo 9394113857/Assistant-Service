@@ -134,23 +134,43 @@ jobs:
             CI_RUN_ID="$EVENT_CI_RUN_ID"
           else
             echo "Resolving the newest version-tag CI run..."
-            RUNS_RESPONSE=$(curl \
-              --silent \
-              --show-error \
-              --fail-with-body \
-              --header "Accept: application/vnd.github+json" \
-              --header "Authorization: Bearer $GH_TOKEN" \
-              --header "X-GitHub-Api-Version: 2022-11-28" \
-              "https://api.github.com/repos/$GH_REPOSITORY/actions/workflows/ci-render.yml/runs?event=push&per_page=100")
+            LATEST_RELEASE=""
+            PAGE=1
 
-            LATEST_RELEASE=$(printf '%s' "$RUNS_RESPONSE" | jq -c '
-              [.workflow_runs[] | select(.head_branch | startswith("v"))]
-              | sort_by(.created_at)
-              | last // empty
-            ')
+            # Ordinary branch pushes can be numerous, so search recent
+            # push runs in pages instead of assuming the latest release
+            # is always present on the first page.
+            while [ "$PAGE" -le 10 ]; do
+              RUNS_RESPONSE=$(curl \\
+                --silent \\
+                --show-error \\
+                --fail-with-body \\
+                --header "Accept: application/vnd.github+json" \\
+                --header "Authorization: Bearer $GH_TOKEN" \\
+                --header "X-GitHub-Api-Version: 2022-11-28" \\
+                "https://api.github.com/repos/$GH_REPOSITORY/actions/workflows/ci-render.yml/runs?event=push&per_page=100&page=$PAGE")
+
+              LATEST_RELEASE=$(printf '%s' "$RUNS_RESPONSE" | jq -c '
+                [.workflow_runs[] | select(.head_branch | startswith("v"))]
+                | sort_by(.created_at)
+                | last // empty
+              ')
+
+              if [ -n "$LATEST_RELEASE" ] && [ "$LATEST_RELEASE" != "null" ]; then
+                break
+              fi
+
+              RUN_COUNT=$(printf '%s' "$RUNS_RESPONSE" | jq '.workflow_runs | length')
+              if [ "$RUN_COUNT" -lt 100 ]; then
+                break
+              fi
+
+              PAGE=$((PAGE + 1))
+            done
 
             if [ -z "$LATEST_RELEASE" ] || [ "$LATEST_RELEASE" = "null" ]; then
-              echo "❌ No version-tag CI run was found. Deployment stopped."
+              echo "❌ No version-tag CI run was found in the latest 1,000 push runs."
+              echo "Deployment stopped."
               exit 1
             fi
 

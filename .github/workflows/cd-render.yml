@@ -265,7 +265,7 @@ jobs:
           RUN_EVENT=$(printf '%s' "$RUN_RESPONSE" | jq -r '.event')
           RUN_CONCLUSION=$(printf '%s' "$RUN_RESPONSE" | jq -r '.conclusion')
 
-          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+([.-].*)?$ ]] ||
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-].*)?$ ]] ||
              [ "$RUN_EVENT" != "push" ] ||
              [ "$RUN_CONCLUSION" != "success" ]; then
             echo "❌ Selected CI run is not a successful semantic version-tag push."
@@ -351,7 +351,7 @@ jobs:
 
           # Confirm the selected version tag exists and points to
           # the exact commit from the verified CI release run.
-          if [[ ! "$VERSION" =~ ^v[0-9] ]]; then
+          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-].*)?$ ]]; then
             echo "❌ Invalid release version tag: $VERSION"
             exit 1
           fi

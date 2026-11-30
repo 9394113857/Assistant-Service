@@ -1,5 +1,6 @@
 from app.intents.product_handler import ProductHandler
 from app.intents.order_handler import OrderHandler
+from app.intents.checkout_handler import CheckoutHandler
 from app.intents.recommendation_handler import RecommendationHandler
 from app.intents.greeting_handler import GreetingHandler
 from app.intents.information_handler import InformationHandler
@@ -8,7 +9,6 @@ from app.intents.unknown_handler import UnknownHandler
 
 
 INTENT_HANDLER_MAP = {
-    # Existing commerce capabilities
     "product": ProductHandler,
     "show_products": ProductHandler,
     "cheaper_product": ProductHandler,
@@ -23,18 +23,18 @@ INTENT_HANDLER_MAP = {
     "order": OrderHandler,
     "show_orders": OrderHandler,
     "track_order": OrderHandler,
+    "show_order_details": OrderHandler,
+    "cancel_order": OrderHandler,
+    "checkout": CheckoutHandler,
+    "checkout_confirm": CheckoutHandler,
     "recommendation": RecommendationHandler,
     "recommend_product": RecommendationHandler,
     "add_to_cart": CartHandler,
     "view_cart": CartHandler,
-
-    # Conversation and assistant information
     "greeting": GreetingHandler,
     "assistant_identity": GreetingHandler,
     "assistant_about": GreetingHandler,
     "clarification": GreetingHandler,
-
-    # Public information capabilities
     "weather": InformationHandler,
     "wikipedia": InformationHandler,
     "movie": InformationHandler,
@@ -47,7 +47,6 @@ INTENT_HANDLER_MAP = {
     "quote": InformationHandler,
     "covid_stats": InformationHandler,
     "general_knowledge": InformationHandler,
-
     "unknown": UnknownHandler,
 }
 

@@ -136,36 +136,39 @@ jobs:
             --header "X-GitHub-Api-Version: 2022-11-28"
           )
 
+          # Build a complete name-to-commit map from actual Git tags.
+          # The Tags API's commit.sha resolves both lightweight and
+          # annotated tags to the tagged commit.
+          TAG_PAGE=1
+          TAG_MAP_FILE="$(mktemp)"
+          : > "$TAG_MAP_FILE"
+
+          while true; do
+            TAGS_RESPONSE=$(curl --silent --show-error --fail-with-body "${API_HEADERS[@]}" \
+              "https://api.github.com/repos/$GH_REPOSITORY/tags?per_page=100&page=$TAG_PAGE")
+
+            printf '%s' "$TAGS_RESPONSE" | jq -r '
+              .[]
+              | select(.name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+([.-].*)?$"))
+              | [.name, .commit.sha]
+              | @tsv
+            ' >> "$TAG_MAP_FILE"
+
+            TAG_COUNT=$(printf '%s' "$TAGS_RESPONSE" | jq 'length')
+            if [ "$TAG_COUNT" -lt 100 ]; then
+              break
+            fi
+            TAG_PAGE=$((TAG_PAGE + 1))
+          done
+
+          if [ ! -s "$TAG_MAP_FILE" ]; then
+            echo "❌ No semantic version tags were found."
+            exit 1
+          fi
+
           if [ "$EVENT_NAME" = "workflow_run" ]; then
             CI_RUN_ID="$EVENT_CI_RUN_ID"
           else
-            echo "Loading actual version tags from GitHub..."
-            TAG_PAGE=1
-            TAG_NAMES_FILE="$(mktemp)"
-            : > "$TAG_NAMES_FILE"
-
-            while true; do
-              TAGS_RESPONSE=$(curl --silent --show-error --fail-with-body "${API_HEADERS[@]}" \
-                "https://api.github.com/repos/$GH_REPOSITORY/tags?per_page=100&page=$TAG_PAGE")
-
-              printf '%s' "$TAGS_RESPONSE" | jq -r '
-                .[]
-                | select(.name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+([.-].*)?$"))
-                | .name
-              ' >> "$TAG_NAMES_FILE"
-
-              TAG_COUNT=$(printf '%s' "$TAGS_RESPONSE" | jq 'length')
-              if [ "$TAG_COUNT" -lt 100 ]; then
-                break
-              fi
-              TAG_PAGE=$((TAG_PAGE + 1))
-            done
-
-            if [ ! -s "$TAG_NAMES_FILE" ]; then
-              echo "❌ No semantic version tags were found."
-              exit 1
-            fi
-
             echo "Scanning CI run history until the newest actual tag run is found..."
             RUN_PAGE=1
             SELECTED=false
@@ -185,9 +188,7 @@ jobs:
                 # head_branch alone cannot distinguish a branch named
                 # v1.2.3 from a tag. Require an actual tag with the same
                 # name AND commit before examining the run's jobs.
-                TAG_SHA=$(curl --silent --show-error --fail-with-body "${API_HEADERS[@]}" \
-                  "https://api.github.com/repos/$GH_REPOSITORY/git/ref/tags/$CANDIDATE_REF" \
-                  | jq -r '.object.sha // empty')
+                TAG_SHA=$(awk -F '\t' -v tag="$CANDIDATE_REF" '$1 == tag { print $2; exit }' "$TAG_MAP_FILE")
 
                 [ -n "$TAG_SHA" ] || continue
                 if [ "$TAG_SHA" != "$CANDIDATE_SHA" ]; then
@@ -273,11 +274,9 @@ jobs:
             exit 1
           fi
 
-          TAG_RESPONSE=$(curl --silent --show-error --fail-with-body "${API_HEADERS[@]}" \
-            "https://api.github.com/repos/$GH_REPOSITORY/git/ref/tags/$RELEASE_TAG")
-          TAG_SHA=$(printf '%s' "$TAG_RESPONSE" | jq -r '.object.sha // empty')
+          TAG_SHA=$(awk -F '\t' -v tag="$RELEASE_TAG" '$1 == tag { print $2; exit }' "$TAG_MAP_FILE")
 
-          if [ "$TAG_SHA" != "$RELEASE_SHA" ]; then
+          if [ -z "$TAG_SHA" ] || [ "$TAG_SHA" != "$RELEASE_SHA" ]; then
             echo "❌ Git tag does not point to the selected CI run commit."
             echo "Tag commit: ${TAG_SHA:-missing}"
             echo "CI commit:  $RELEASE_SHA"
@@ -310,6 +309,7 @@ jobs:
             echo "CI_RELEASE_SHA=$RELEASE_SHA"
           } >> "$GITHUB_ENV"
 
+          rm -f "$TAG_MAP_FILE"
           echo "✅ A verified version-tag Docker release is selected."
 
       # STEP 2: CHECKOUT MAIN BRANCH

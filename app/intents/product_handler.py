@@ -11,13 +11,6 @@ class ProductHandler(BaseIntentHandler):
     def handle(self, user_id: int, message: str) -> str:
         intent, _, _ = detect_intent(message)
 
-        if intent == "product_stock":
-            return (
-                "I can show the product catalogue, but the current catalogue "
-                "integration does not provide a verified stock quantity or "
-                "availability field. I can't confirm stock yet."
-            )
-
         if intent == "product_compare":
             return (
                 "Product comparison is not available in chat yet. "
@@ -39,12 +32,12 @@ class ProductHandler(BaseIntentHandler):
         if intent in {"product_detail", "product_price"}:
             # A product name should be present after follow-up resolution.
             generic_reference = re.search(
-                r"\b(this|that|first|second|third|it)\s+(?:product|item|one)\b",
+                r"\\b(this|that|first|second|third|it)\\s+(?:product|item|one)\\b",
                 message.lower(),
             )
             if generic_reference or not re.search(
-                r"\b(laptop|phone|mobile|smartphone|tablet|camera|tv|monitor|printer|"
-                r"headphone|earbud|gaming|item-\d+)\b",
+                r"\\b(laptop|phone|mobile|smartphone|tablet|camera|tv|monitor|printer|"
+                r"headphone|earbud|gaming|item-\\d+)\\b",
                 message.lower(),
             ):
                 return "Which product would you like details or pricing for? Please mention its name."
@@ -52,6 +45,9 @@ class ProductHandler(BaseIntentHandler):
         if intent == "product_detail":
             return handle_product_detail_request(message)
 
+        # product_stock must use the same live catalogue response as product listing.
+        # The Product Service supplies variant colors and per-variant stock values;
+        # handle_product_request formats those fields for the customer.
         try:
             response = handle_product_request(message=message)
             if not response:

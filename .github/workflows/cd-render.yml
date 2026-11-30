@@ -41,7 +41,7 @@
 # REQUIRED GITHUB CONFIGURATION:
 #    Secret: RENDER_DEPLOY_HOOK
 #    Secret: RENDER_API_KEY (Render Deploys: Read permission)
-#    Variable: RENDER_SERVICE_ID
+#    Secret: RENDER_SERVICE_ID
 #
 # The deploy hook starts the image-backed deployment and returns its
 # deploy ID. CD polls Render's deploy API until that exact deploy is
@@ -487,7 +487,7 @@ jobs:
       - name: 🔎 Wait For Render Deployment To Become Live
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
-          RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
+          RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
           RENDER_DEPLOY_ID: ${{ env.RENDER_DEPLOY_ID }}
         shell: bash
         run: |
@@ -498,7 +498,7 @@ jobs:
             exit 1
           fi
           if [ -z "${RENDER_SERVICE_ID:-}" ]; then
-            echo "❌ RENDER_SERVICE_ID repository variable is missing."
+            echo "❌ RENDER_SERVICE_ID secret is missing."
             exit 1
           fi
           if [ -z "${RENDER_DEPLOY_ID:-}" ]; then

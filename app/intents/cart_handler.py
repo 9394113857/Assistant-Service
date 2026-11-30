@@ -52,8 +52,8 @@ class CartHandler(BaseIntentHandler):
         headers = {"Authorization": token}
         text = (message or "").lower()
 
-        if re.search(r"\b(view|show|display|check|see)\b", text) and re.search(
-            r"\b(cart|basket)\b", text
+        if re.search(r"\b(cart|basket)\b", text) and not re.search(
+            r"\b(add|put|place|include)\b", text
         ):
             return self._view_cart(cart_url, headers)
 

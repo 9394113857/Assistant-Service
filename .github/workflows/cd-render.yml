@@ -39,8 +39,7 @@
 #    - A successful CI validation alone is not a release.
 #    - Automatic CD is allowed only after BOTH required jobs
 #      (CI validation and Docker Build and Push) succeed.
-#    - Manual and scheduled deployments remain independent of
-#      the CI/Docker release gate.
+#    - No manual or scheduled deployment bypasses the release gate.
 #    - CD emails are sent only after health and live-commit verification.
 #    - This Render service is image-backed. The deploy hook
 #      redeploys the image reference configured in Render; it
@@ -76,13 +75,6 @@ on:
     types:
       - completed
 
-  # Daily deployment at 2:00 AM IST.
-  # 2:00 AM IST = 20:30 UTC on the previous day.
-  schedule:
-    - cron: "30 20 * * *"
-
-  # Manual deployment from the GitHub Actions tab.
-  workflow_dispatch:
 
 # ============================================================
 # WORKFLOW PERMISSIONS
@@ -107,22 +99,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
-    # Accepted deployment sources:
-    # 1. Manual dispatch.
-    # 2. Scheduled execution.
-    # 3. A completed, successful CI workflow for a v* tag.
-    #
-    # Main-branch pushes, feature branches, pull requests,
-    # failed CI runs, and non-version tags are deliberately skipped.
+    # Deploy only after a completed, successful CI workflow
+    # for a version tag. Manual, scheduled, branch, and PR
+    # deployments are intentionally disabled to protect the
+    # immutable release gate and image metadata consistency.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      github.event_name == 'schedule' ||
-      (
-        github.event_name == 'workflow_run' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'push' &&
-        startsWith(github.event.workflow_run.head_branch, 'v')
-      )
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      startsWith(github.event.workflow_run.head_branch, 'v')
 
     steps:
       # --------------------------------------------------------

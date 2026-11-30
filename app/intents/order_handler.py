@@ -137,7 +137,13 @@ class OrderHandler(BaseIntentHandler):
             return "That order could not be found for your account."
         if cancel_response.status_code != 200:
             return "The order could not be cancelled. Please check its status or contact support."
+        result = cancel_response.json()
+        if result.get("stock_restored") is True:
+            return (
+                f"Order #{order_id} has been cancelled successfully. "
+                "The Product Service confirmed that the ordered variant stock was restored."
+            )
         return (
-            f"Order #{order_id} has been cancelled. The order service confirmed the cancellation. "
-            "Please verify the product variant stock before assuming restoration is complete."
+            f"Order #{order_id} is marked cancelled, but stock restoration was not confirmed. "
+            "Please contact support before assuming inventory is correct."
         )

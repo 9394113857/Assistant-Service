@@ -50,9 +50,10 @@ class CartHandler(BaseIntentHandler):
             return "Cart service is not configured. Please check CART_SERVICE_URL."
 
         headers = {"Authorization": token}
+        text = (message or "").lower()
 
-        if re.search(r"\\b(view|show|display|check|see)\\b", (message or "").lower()) and re.search(
-            r"\\b(cart|basket)\\b", (message or "").lower()
+        if re.search(r"\b(view|show|display|check|see)\b", text) and re.search(
+            r"\b(cart|basket)\b", text
         ):
             return self._view_cart(cart_url, headers)
 
@@ -97,7 +98,7 @@ class CartHandler(BaseIntentHandler):
                     f"{_format_price(price)} each | Subtotal: {subtotal_label}"
                 )
             lines.append(f"Cart total: {_format_price(total)}")
-            return "\\n".join(lines)
+            return "\n".join(lines)
         except requests.Timeout:
             return "Cart service took too long to respond. Please try again."
         except requests.RequestException:
@@ -165,12 +166,11 @@ class CartHandler(BaseIntentHandler):
                     f"Available colors: {colors}."
                 )
 
-            try:
-                quantity_match = re.search(r"\\bquantity\\s*(?:of\\s*)?(\\d+)\\b|\\b(\\d+)\\s*(?:units?|items?)\\b", normalized)
-                quantity = int(next(group for group in quantity_match.groups() if group)) if quantity_match else 1
-            except (AttributeError, StopIteration, ValueError):
-                quantity = 1
-
+            quantity_match = re.search(
+                r"\bquantity\s*(?:of\s*)?(\d+)\b|\b(\d+)\s*(?:units?|items?)\b",
+                normalized,
+            )
+            quantity = int(next(group for group in quantity_match.groups() if group)) if quantity_match else 1
             if quantity < 1:
                 return "Please specify a quantity greater than zero."
 

@@ -250,8 +250,6 @@ jobs:
               RUN_PAGE=$((RUN_PAGE + 1))
             done
 
-            rm -f "$TAG_MAP_FILE"
-
             if [ "$SELECTED" != true ]; then
               echo "❌ No successful actual version-tag CI/Docker release was found."
               exit 1

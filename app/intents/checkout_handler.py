@@ -1,0 +1,117 @@
+import re
+from urllib.parse import urlsplit, urlunsplit
+
+import requests
+from flask import request
+
+from app.intents.base_handler import BaseIntentHandler
+from app.services.tool_router import ORDER_SERVICE_URL, PRODUCT_REQUEST_TIMEOUT
+
+
+def _endpoint(path):
+    if not ORDER_SERVICE_URL:
+        return None
+    parsed = urlsplit(ORDER_SERVICE_URL.strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return None
+    return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
+
+
+class CheckoutHandler(BaseIntentHandler):
+    """Two-step checkout: preview first, create an order only on explicit confirmation."""
+
+    def handle(self, user_id: int, message: str) -> str:
+        if user_id is None:
+            return "Please log in to proceed with checkout."
+
+        token = request.headers.get("Authorization")
+        if not token:
+            return "Your login session could not be verified. Please log in again."
+
+        cart_url = _endpoint("/api/cart/")
+        checkout_url = _endpoint("/api/checkout/")
+        if not cart_url or not checkout_url:
+            return "Order service is not configured. Please check ORDER_SERVICE_URL."
+
+        headers = {"Authorization": token}
+        try:
+            cart_response = requests.get(
+                cart_url, headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT
+            )
+            if cart_response.status_code == 401:
+                return "Your session has expired. Please log in again."
+            if cart_response.status_code != 200:
+                return "Could not retrieve your cart for checkout. Please try again."
+            items = cart_response.json()
+            if not isinstance(items, list):
+                return "Cart service returned an unexpected response."
+            if not items:
+                return "Your cart is empty. Add products before checkout."
+
+            total = 0.0
+            lines = ["Please review your checkout summary:"]
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    quantity = int(item.get("quantity", 0))
+                    price = float(str(item.get("price", 0)).replace(",", ""))
+                    if quantity <= 0 or price < 0:
+                        raise ValueError
+                except (TypeError, ValueError):
+                    return "Your cart contains invalid item details. Please review your cart."
+                subtotal = quantity * price
+                total += subtotal
+                name = item.get("name") or "Product"
+                color = item.get("color")
+                variant = f" ({color})" if color else ""
+                lines.append(f"- {name}{variant} × {quantity}: ₹{subtotal:,.2f}")
+
+            lines.append(f"Total: ₹{total:,.2f}")
+            if not re.search(r"\b(confirm|place)\s+(?:my\s+)?(?:checkout|order)\b|\bconfirm checkout\b", (message or "").lower()):
+                lines.append(
+                    "To place the order, reply exactly in this format: "
+                    "CONFIRM CHECKOUT contact: 9876543210 address: Your full delivery address. "
+                    "No order will be created until you explicitly confirm."
+                )
+                return "\n".join(lines)
+
+            contact_match = re.search(r"\bcontact\s*:\s*(\+?[\d\s()-]{7,20})", message or "", re.I)
+            address_match = re.search(r"\baddress\s*:\s*(.+)$", message or "", re.I | re.S)
+            contact = re.sub(r"\s+", "", contact_match.group(1)) if contact_match else ""
+            address = address_match.group(1).strip() if address_match else ""
+            if not contact or not re.fullmatch(r"\+?\d{7,15}", contact) or not address:
+                return (
+                    "I still need valid checkout details. Please reply: "
+                    "CONFIRM CHECKOUT contact: 9876543210 address: Your full delivery address."
+                )
+
+            response = requests.post(
+                checkout_url,
+                json={"contact": contact, "address": address},
+                headers=headers,
+                timeout=PRODUCT_REQUEST_TIMEOUT,
+            )
+            if response.status_code == 401:
+                return "Your session has expired. Please log in again."
+            if response.status_code == 400:
+                try:
+                    reason = response.json().get("error", "Checkout could not be completed.")
+                except (ValueError, AttributeError):
+                    reason = "Checkout could not be completed."
+                return f"Checkout was not completed: {reason}"
+            if response.status_code != 201:
+                return "Checkout service could not place your order. Please try again later."
+
+            result = response.json()
+            order_id = result.get("order_id")
+            return (
+                f"Your order #{order_id} has been placed successfully. "
+                "Stock is deducted for the confirmed items."
+            )
+        except requests.Timeout:
+            return "Checkout service took too long to respond. Please try again."
+        except requests.RequestException:
+            return "A commerce service is temporarily unavailable. No confirmation of an order was received."
+        except (ValueError, TypeError):
+            return "A commerce service returned invalid data. Please check your cart and order history."

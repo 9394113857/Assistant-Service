@@ -35,8 +35,11 @@ class OrderHandler(BaseIntentHandler):
             if re.search(r"\b(cancel|cancellation)\b", text):
                 return self._cancel(base, headers, message)
             detail_match = re.search(r"\border\s*#?\s*(\d+)\b", text)
-            if re.search(r"\b(details?|items?)\b", text) and detail_match:
-                return self._details(base, headers, detail_match.group(1))
+            if re.search(r"\b(details?|items?)\b", text):
+                if detail_match:
+                    return self._details(base, headers, detail_match.group(1))
+                if re.search(r"\b(latest|last|recent)\b", text):
+                    return self._latest_details(base, headers)
             return self._list(base, headers)
         except requests.Timeout:
             return "Order service took too long to respond. Please try again."
@@ -117,10 +120,7 @@ class OrderHandler(BaseIntentHandler):
                 None,
             )
         else:
-            selected = next(
-                (o for o in orders if o.get("status") == "placed"),
-                None,
-            )
+            selected = next((o for o in orders if o.get("status") == "placed"), None)
         if not selected:
             return "I couldn't find an eligible placed order to cancel in your account."
         order_id = selected.get("order_id")

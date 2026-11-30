@@ -10,28 +10,32 @@
 #
 # DEPLOYMENT STRATEGY
 #
-# RELEASE-TAG DEPLOYMENT ONLY
-#    - A v* Git tag starts the CI workflow.
-#    - CI validation and Docker Build/Push must both succeed.
-#    - CD verifies both job conclusions through the GitHub API.
-#    - The release tag must match the CI commit and current main
-#      HEAD before the Render deploy hook is called.
+# THREE CONTROLLED CD TRIGGERS
+#    1. Release: successful CI workflow completion for a v* tag.
+#    2. Manual: workflow_dispatch from the main branch.
+#    3. Schedule: daily at 06:00 Asia/Kolkata (00:30 UTC).
+#
+# RELEASE SAFETY
+#    - Every trigger resolves a version-tag CI run.
+#    - Both CI validation and Docker Build/Push jobs must succeed.
+#    - Manual/scheduled runs select the newest version-tag CI run
+#      and stop if that newest release attempt did not succeed.
+#    - The selected Git tag must match the CI run commit.
+#    - Release-triggered CD additionally requires the tag to match
+#      current main HEAD. Manual/scheduled CD deploy the latest
+#      successfully published release, even if main has newer
+#      unreleased commits.
 #    - CI pushes the immutable version image first, then updates
-#      :latest. Render pulls :latest only after CD passes its gate.
+#      :latest. Render pulls :latest only after the release gate.
 #
 # IMPORTANT:
-#    - A normal branch push, pull request, or non-version tag
-#      never triggers automatic CD.
-#    - A successful CI validation alone is not a release.
-#    - Automatic CD is allowed only after BOTH required jobs
-#      (CI validation and Docker Build and Push) succeed.
-#    - No manual or scheduled deployment bypasses the release gate.
+#    - Branch pushes and pull requests do not trigger CD.
+#    - A successful CI validation alone is not a Docker release.
+#    - All three CD paths verify BOTH required CI/Docker jobs.
 #    - CD emails are sent only after health and live-commit verification.
-#    - This Render service is image-backed. The deploy hook
-#      redeploys the image reference configured in Render; it
-#      does not select a Docker tag by itself. The CI workflow
-#      updates the Docker :latest tag only after the versioned
-#      image is successfully pushed. Configure Render to use
+#    - The Render deploy hook redeploys the configured image
+#      reference; it does not select a Docker tag itself.
+#    - Keep Render configured to use
 #      <DOCKERHUB_USERNAME>/assistant-service:latest.
 #
 # REQUIRED GITHUB SECRET:
@@ -52,14 +56,19 @@ run-name: 🚀 Deploy Assistant Service | ${{ github.event_name }} | ${{ github.
 # ============================================================
 
 on:
-  # Automatic CD is initiated only by completion of the CI
-  # workflow. The deployment job below checks for a v* tag
-  # and verifies that the Docker Build and Push job succeeded.
+  # 1. Automatic release deployment after CI completes.
   workflow_run:
     workflows:
       - "🚀 CI - Backend Assistant Service Render"
     types:
       - completed
+
+  # 2. Daily deployment at 06:00 IST (00:30 UTC).
+  schedule:
+    - cron: "30 0 * * *"
+
+  # 3. Allow an authorized user to start CD manually.
+  workflow_dispatch:
 
 
 # ============================================================
@@ -85,74 +94,222 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
-    # Deploy only after a completed, successful CI workflow
-    # for a version tag. Manual, scheduled, branch, and PR
-    # deployments are intentionally disabled to protect the
-    # immutable release gate and image metadata consistency.
+    # Permit only the three requested paths:
+    # - successful version-tag CI completion
+    # - daily schedule
+    # - manual dispatch from main
     if: >-
-      github.event_name == 'workflow_run' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
-      startsWith(github.event.workflow_run.head_branch, 'v')
+      (
+        github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        startsWith(github.event.workflow_run.head_branch, 'v')
+      ) ||
+      github.event_name == 'schedule' ||
+      (
+        github.event_name == 'workflow_dispatch' &&
+        github.ref == 'refs/heads/main'
+      )
 
     steps:
       # --------------------------------------------------------
-      # STEP 1: VERIFY COMPLETE CI AND DOCKER RELEASE RESULTS
+      # STEP 1: RESOLVE AND VERIFY A SUCCESSFUL DOCKER RELEASE
       # --------------------------------------------------------
-      # workflow_run fires after the entire CI workflow completes.
-      # Only a successful tag-push run reaches this step. Query
-      # its jobs and independently require BOTH:
-      #   - Assistant Service CI = success
-      #   - Docker Build and Push = success
-      #
-      # A skipped Docker job (for ordinary main pushes) must never
-      # be accepted as a release.
+      # Manual/scheduled runs scan actual Git tags and CI history.
+      # A matching branch name is not enough: both required jobs
+      # must succeed, and the run SHA must match the actual tag SHA.
+      # Branch runs with a colliding v* name have Docker skipped and
+      # are ignored. A real tag release with failed CI/Docker stops.
       - name: 🔎 Verify CI And Docker Release Jobs
-        if: github.event_name == 'workflow_run'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPOSITORY: ${{ github.repository }}
-          CI_RUN_ID: ${{ github.event.workflow_run.id }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_CI_RUN_ID: ${{ github.event.workflow_run.id }}
         shell: bash
         run: |
           set -euo pipefail
 
-          echo "Checking completed CI workflow run: $CI_RUN_ID"
+          API_HEADERS=(
+            --header "Accept: application/vnd.github+json"
+            --header "Authorization: Bearer $GH_TOKEN"
+            --header "X-GitHub-Api-Version: 2022-11-28"
+          )
 
-          RESPONSE=$(curl \
-            --silent \
-            --show-error \
-            --fail-with-body \
-            --header "Accept: application/vnd.github+json" \
-            --header "Authorization: Bearer $GH_TOKEN" \
-            --header "X-GitHub-Api-Version: 2022-11-28" \
+          # Build a complete name-to-commit map from actual Git tags.
+          # The Tags API's commit.sha resolves both lightweight and
+          # annotated tags to the tagged commit.
+          TAG_PAGE=1
+          TAG_MAP_FILE="$(mktemp)"
+          : > "$TAG_MAP_FILE"
+
+          while true; do
+            TAGS_RESPONSE=$(curl --silent --show-error --fail-with-body "${API_HEADERS[@]}" \
+              "https://api.github.com/repos/$GH_REPOSITORY/tags?per_page=100&page=$TAG_PAGE")
+
+            printf '%s' "$TAGS_RESPONSE" | jq -r '
+              .[]
+              | select(.name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+([.-].*)?$"))
+              | [.name, .commit.sha]
+              | @tsv
+            ' >> "$TAG_MAP_FILE"
+
+            TAG_COUNT=$(printf '%s' "$TAGS_RESPONSE" | jq 'length')
+            if [ "$TAG_COUNT" -lt 100 ]; then
+              break
+            fi
+            TAG_PAGE=$((TAG_PAGE + 1))
+          done
+
+          if [ ! -s "$TAG_MAP_FILE" ]; then
+            echo "❌ No semantic version tags were found."
+            exit 1
+          fi
+
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            CI_RUN_ID="$EVENT_CI_RUN_ID"
+          else
+            echo "Scanning CI run history until the newest actual tag run is found..."
+            RUN_PAGE=1
+            SELECTED=false
+
+            while true; do
+              RUNS_RESPONSE=$(curl --silent --show-error --fail-with-body "${API_HEADERS[@]}" \
+                "https://api.github.com/repos/$GH_REPOSITORY/actions/workflows/ci-render.yml/runs?event=push&per_page=100&page=$RUN_PAGE")
+
+              RUN_COUNT=$(printf '%s' "$RUNS_RESPONSE" | jq '.workflow_runs | length')
+              if [ "$RUN_COUNT" -eq 0 ]; then
+                break
+              fi
+
+              while IFS=$'\t' read -r CANDIDATE_ID CANDIDATE_REF CANDIDATE_SHA; do
+                [ -n "$CANDIDATE_ID" ] || continue
+
+                # head_branch alone cannot distinguish a branch named
+                # v1.2.3 from a tag. Require an actual tag with the same
+                # name AND commit before examining the run's jobs.
+                TAG_SHA=$(awk -F '\t' -v tag="$CANDIDATE_REF" '$1 == tag { print $2; exit }' "$TAG_MAP_FILE")
+
+                [ -n "$TAG_SHA" ] || continue
+                if [ "$TAG_SHA" != "$CANDIDATE_SHA" ]; then
+                  continue
+                fi
+
+                echo "Checking actual tag CI run $CANDIDATE_ID ($CANDIDATE_REF)..."
+                CANDIDATE_RUN=$(curl --silent --show-error --fail-with-body "${API_HEADERS[@]}" \
+                  "https://api.github.com/repos/$GH_REPOSITORY/actions/runs/$CANDIDATE_ID")
+                CANDIDATE_CONCLUSION=$(printf '%s' "$CANDIDATE_RUN" | jq -r '.conclusion // "missing"')
+
+                CANDIDATE_JOBS=$(curl --silent --show-error --fail-with-body "${API_HEADERS[@]}" \
+                  "https://api.github.com/repos/$GH_REPOSITORY/actions/runs/$CANDIDATE_ID/jobs?per_page=100")
+                CANDIDATE_CI=$(printf '%s' "$CANDIDATE_JOBS" | jq -r '
+                  [.jobs[] | select(.name == "🧪 Assistant Service CI")][0].conclusion // "missing"
+                ')
+                CANDIDATE_DOCKER=$(printf '%s' "$CANDIDATE_JOBS" | jq -r '
+                  [.jobs[] | select(.name == "🐳 Docker Build and Push")][0].conclusion // "missing"
+                ')
+
+                # A branch push can share a v* name with an actual tag.
+                # Its Docker job is skipped; ignore that branch run.
+                if [ "$CANDIDATE_DOCKER" = "skipped" ] && [ "$CANDIDATE_CI" = "success" ]; then
+                  continue
+                fi
+
+                # This is the newest actual tag run. Never silently fall
+                # back to an older release if this release did not pass.
+                if [ "$CANDIDATE_CONCLUSION" != "success" ] ||
+                   [ "$CANDIDATE_CI" != "success" ] ||
+                   [ "$CANDIDATE_DOCKER" != "success" ]; then
+                  echo "❌ Newest actual version-tag run did not complete both required jobs successfully."
+                  echo "Run: $CANDIDATE_ID | CI: $CANDIDATE_CI | Docker: $CANDIDATE_DOCKER | Overall: $CANDIDATE_CONCLUSION"
+                  exit 1
+                fi
+
+                CI_RUN_ID="$CANDIDATE_ID"
+                SELECTED=true
+                break
+              done < <(
+                printf '%s' "$RUNS_RESPONSE" | jq -r '
+                  .workflow_runs[]
+                  | select(.event == "push")
+                  | [.id, .head_branch, .head_sha]
+                  | @tsv
+                ' | while IFS=$'\t' read -r ID REF SHA; do
+                  if awk -F '\t' -v tag="$REF" '$1 == tag { found=1 } END { exit !found }' "$TAG_MAP_FILE"; then
+                    printf '%s\t%s\t%s\n' "$ID" "$REF" "$SHA"
+                  fi
+                done
+              )
+
+              if [ "$SELECTED" = true ]; then
+                break
+              fi
+              if [ "$RUN_COUNT" -lt 100 ]; then
+                break
+              fi
+              RUN_PAGE=$((RUN_PAGE + 1))
+            done
+
+            if [ "$SELECTED" != true ]; then
+              echo "❌ No successful actual version-tag CI/Docker release was found."
+              exit 1
+            fi
+          fi
+
+          echo "Checking verified CI workflow run: $CI_RUN_ID"
+          RUN_RESPONSE=$(curl --silent --show-error --fail-with-body "${API_HEADERS[@]}" \
+            "https://api.github.com/repos/$GH_REPOSITORY/actions/runs/$CI_RUN_ID")
+
+          RELEASE_TAG=$(printf '%s' "$RUN_RESPONSE" | jq -r '.head_branch')
+          RELEASE_SHA=$(printf '%s' "$RUN_RESPONSE" | jq -r '.head_sha')
+          RUN_EVENT=$(printf '%s' "$RUN_RESPONSE" | jq -r '.event')
+          RUN_CONCLUSION=$(printf '%s' "$RUN_RESPONSE" | jq -r '.conclusion')
+
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+([.-].*)?$ ]] ||
+             [ "$RUN_EVENT" != "push" ] ||
+             [ "$RUN_CONCLUSION" != "success" ]; then
+            echo "❌ Selected CI run is not a successful semantic version-tag push."
+            exit 1
+          fi
+
+          TAG_SHA=$(awk -F '\t' -v tag="$RELEASE_TAG" '$1 == tag { print $2; exit }' "$TAG_MAP_FILE")
+
+          if [ -z "$TAG_SHA" ] || [ "$TAG_SHA" != "$RELEASE_SHA" ]; then
+            echo "❌ Git tag does not point to the selected CI run commit."
+            echo "Tag commit: ${TAG_SHA:-missing}"
+            echo "CI commit:  $RELEASE_SHA"
+            exit 1
+          fi
+
+          JOBS_RESPONSE=$(curl --silent --show-error --fail-with-body "${API_HEADERS[@]}" \
             "https://api.github.com/repos/$GH_REPOSITORY/actions/runs/$CI_RUN_ID/jobs?per_page=100")
 
-          CI_RESULT=$(printf '%s' "$RESPONSE" | jq -r '
+          CI_RESULT=$(printf '%s' "$JOBS_RESPONSE" | jq -r '
             [.jobs[] | select(.name == "🧪 Assistant Service CI")][0].conclusion // "missing"
           ')
-
-          DOCKER_RESULT=$(printf '%s' "$RESPONSE" | jq -r '
+          DOCKER_RESULT=$(printf '%s' "$JOBS_RESPONSE" | jq -r '
             [.jobs[] | select(.name == "🐳 Docker Build and Push")][0].conclusion // "missing"
           ')
 
+          echo "Release tag: $RELEASE_TAG"
+          echo "Release commit: $RELEASE_SHA"
           echo "CI validation result: $CI_RESULT"
           echo "Docker release result: $DOCKER_RESULT"
 
-          if [ "$CI_RESULT" != "success" ]; then
-            echo "❌ CI validation did not succeed. Deployment stopped."
+          if [ "$CI_RESULT" != "success" ] || [ "$DOCKER_RESULT" != "success" ]; then
+            echo "❌ Both CI validation and Docker Build/Push must succeed."
             exit 1
           fi
 
-          if [ "$DOCKER_RESULT" != "success" ]; then
-            echo "❌ Docker Build and Push did not succeed."
-            echo "A skipped or failed Docker job is not a published release."
-            exit 1
-          fi
+          {
+            echo "CI_RUN_ID=$CI_RUN_ID"
+            echo "CI_RELEASE_TAG=$RELEASE_TAG"
+            echo "CI_RELEASE_SHA=$RELEASE_SHA"
+          } >> "$GITHUB_ENV"
 
-          echo "✅ CI validation and Docker release both succeeded."
+          rm -f "$TAG_MAP_FILE"
+          echo "✅ A verified version-tag Docker release is selected."
 
-      # --------------------------------------------------------
       # STEP 2: CHECKOUT MAIN BRANCH
       # --------------------------------------------------------
       # Render's deploy hook is assumed to target main. Checkout
@@ -172,11 +329,13 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          RELEASE_TAG: ${{ github.event.workflow_run.head_branch }}
-          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
           ACTOR: ${{ github.actor }}
         run: |
           set -euo pipefail
+
+          # Values were resolved and exported by Step 1 through GITHUB_ENV.
+          RELEASE_TAG="${CI_RELEASE_TAG:?Verified CI release tag is missing}"
+          RELEASE_SHA="${CI_RELEASE_SHA:?Verified CI release commit is missing}"
 
           echo "======================================"
           echo "🚀 ASSISTANT SERVICE DEPLOYMENT"
@@ -188,69 +347,57 @@ jobs:
 
           MAIN_SHA=$(git rev-parse refs/remotes/origin/main)
 
-          # ----------------------------------------------------
-          # AUTOMATIC VERSION-TAG RELEASE DEPLOYMENT
-          # ----------------------------------------------------
-          if [ "$EVENT_NAME" = "workflow_run" ]; then
-            VERSION="$RELEASE_TAG"
+          VERSION="$RELEASE_TAG"
 
-            # Only version tags such as v1.0.0 are allowed.
-            if [[ ! "$VERSION" =~ ^v[0-9] ]]; then
-              echo "❌ Invalid release version tag: $VERSION"
-              exit 1
-            fi
-
-            # Confirm the exact Git tag exists.
-            if ! git rev-parse --verify "refs/tags/$VERSION^{commit}" >/dev/null 2>&1; then
-              echo "❌ Version tag not found: $VERSION"
-              exit 1
-            fi
-
-            TAG_SHA=$(git rev-parse "refs/tags/$VERSION^{commit}")
-
-            # Make sure the tag references the same commit that
-            # triggered the successful CI workflow.
-            if [ "$TAG_SHA" != "$RELEASE_SHA" ]; then
-              echo "❌ Tag commit differs from the CI run commit."
-              echo "Tag commit: $TAG_SHA"
-              echo "CI commit:  $RELEASE_SHA"
-              exit 1
-            fi
-
-            # A Render deploy hook deploys the configured branch.
-            # Do not claim to deploy a tag if main points elsewhere.
-            if [ "$TAG_SHA" != "$MAIN_SHA" ]; then
-              echo "❌ Release tag is not the current main branch HEAD."
-              echo "Tagged commit: $TAG_SHA"
-              echo "Main HEAD:     $MAIN_SHA"
-              echo "Render deployment stopped to avoid deploying a different commit."
-              exit 1
-            fi
-
-            COMMIT="$TAG_SHA"
-            TRIGGER="Successful CI and Docker version-tag release"
-
-          # ----------------------------------------------------
-          # MANUAL OR SCHEDULED DEPLOYMENT
-          # ----------------------------------------------------
-          else
-            COMMIT="$MAIN_SHA"
-            VERSION="latest"
-
-            # Use a version label only when a v* tag points to
-            # exactly the same commit currently deployed from main.
-            MATCHING_TAGS=$(git tag --points-at "$COMMIT" --list 'v*' --sort=-v:refname)
-
-            if [ -n "$MATCHING_TAGS" ]; then
-              VERSION=$(printf '%s\n' "$MATCHING_TAGS" | head -n 1)
-            fi
-
-            if [ "$EVENT_NAME" = "schedule" ]; then
-              TRIGGER="Scheduled daily deployment"
-            else
-              TRIGGER="Manual deployment"
-            fi
+          # Confirm the selected version tag exists and points to
+          # the exact commit from the verified CI release run.
+          if [[ ! "$VERSION" =~ ^v[0-9] ]]; then
+            echo "❌ Invalid release version tag: $VERSION"
+            exit 1
           fi
+
+          if ! git rev-parse --verify "refs/tags/$VERSION^{commit}" >/dev/null 2>&1; then
+            echo "❌ Version tag not found: $VERSION"
+            exit 1
+          fi
+
+          TAG_SHA=$(git rev-parse "refs/tags/$VERSION^{commit}")
+          if [ "$TAG_SHA" != "$RELEASE_SHA" ]; then
+            echo "❌ Version tag does not match the verified CI run commit."
+            echo "Tag commit: $TAG_SHA"
+            echo "CI commit:  $RELEASE_SHA"
+            exit 1
+          fi
+
+          # A tag-triggered deployment must still be the current
+          # main HEAD. Manual/scheduled deployments intentionally
+          # deploy the latest successfully published release even
+          # when main contains newer, unreleased commits.
+          if [ "$EVENT_NAME" = "workflow_run" ] && [ "$TAG_SHA" != "$MAIN_SHA" ]; then
+            echo "❌ Release tag is not the current main branch HEAD."
+            echo "Tagged commit: $TAG_SHA"
+            echo "Main HEAD:     $MAIN_SHA"
+            echo "Render deployment stopped."
+            exit 1
+          fi
+
+          COMMIT="$TAG_SHA"
+
+          case "$EVENT_NAME" in
+            workflow_run)
+              TRIGGER="Successful CI and Docker version-tag release"
+              ;;
+            schedule)
+              TRIGGER="Scheduled daily deployment (06:00 IST)"
+              ;;
+            workflow_dispatch)
+              TRIGGER="Manual deployment"
+              ;;
+            *)
+              echo "❌ Unsupported deployment trigger: $EVENT_NAME"
+              exit 1
+              ;;
+          esac
 
           BRANCH="main"
           SERVICE_URL="https://assistant-service-g24j.onrender.com/"
@@ -275,6 +422,7 @@ jobs:
           echo "Branch: $BRANCH"
           echo "Trigger: $TRIGGER"
           echo "Docker image expected by Render: assistant-service:latest"
+          echo "Verified CI run: $CI_RUN_ID"
           echo "Triggered by: $ACTOR"
           echo "UTC: $DEPLOY_TIME_UTC"
           echo "IST: $DEPLOY_TIME_IST"

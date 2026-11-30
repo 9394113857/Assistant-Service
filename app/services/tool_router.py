@@ -461,9 +461,30 @@ def handle_product_request(message=""):
             price = _format_product_price(product.get("price"))
             category = product.get("category")
             category_label = f" | Category: {category}" if category else ""
+            variants = product.get("variants")
+            variant_labels = []
+            if isinstance(variants, list):
+                seen_colors = set()
+                for variant in variants:
+                    if not isinstance(variant, dict):
+                        continue
+                    color = str(variant.get("color") or "").strip()
+                    if color and color.casefold() not in seen_colors:
+                        seen_colors.add(color.casefold())
+                        stock = variant.get("stock")
+                        if isinstance(stock, int):
+                            stock_label = "out of stock" if stock <= 0 else f"{stock} in stock"
+                            variant_labels.append(f"{color} ({stock_label})")
+                        else:
+                            variant_labels.append(color)
+            if not variant_labels:
+                legacy_color = str(product.get("color") or "").strip()
+                if legacy_color:
+                    variant_labels.append(legacy_color)
+            colors_label = f" | Colors: {', '.join(variant_labels)}" if variant_labels else " | Colors: Not listed"
             description = str(product.get("description", "") or "").strip()
             details_label = f" | Description: {description}" if show_details and description else ""
-            result += f"- {name} | Price: {price}{category_label}{details_label}\n"
+            result += f"- {name} | Price: {price}{category_label}{colors_label}{details_label}\n"
             if show_details and not description:
                 result += "  Additional specifications are not available in the current catalogue.\n"
 

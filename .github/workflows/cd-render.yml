@@ -235,7 +235,7 @@ jobs:
                   | [.id, .head_branch, .head_sha]
                   | @tsv
                 ' | while IFS=$'\t' read -r ID REF SHA; do
-                  if grep -Fxq "$REF" "$TAG_NAMES_FILE"; then
+                  if awk -F '\t' -v tag="$REF" '$1 == tag { found=1 } END { exit !found }' "$TAG_MAP_FILE"; then
                     printf '%s\t%s\t%s\n' "$ID" "$REF" "$SHA"
                   fi
                 done

@@ -11,9 +11,21 @@ CONFIDENCE_THRESHOLD = 0.60
 
 # Keep these names aligned with intent_service.py and intent_registry.py.
 LOGIN_REQUIRED_INTENTS = {
+    "add_to_cart", "view_cart",
     "order", "show_orders", "track_order",
     "recommendation", "recommend_product",
 }
+
+
+def guest_login_message(intent):
+    """Return a login prompt for private actions, or None for public intents."""
+    if intent == "add_to_cart":
+        return "Please log in to add products to your cart."
+    if intent == "view_cart":
+        return "Please log in to view your cart."
+    if intent in LOGIN_REQUIRED_INTENTS:
+        return "Please log in to access your orders and personalized recommendations."
+    return None
 
 
 def process_user_message(user_id, message):
@@ -65,11 +77,10 @@ def process_user_message(user_id, message):
     if confidence_score is None or confidence_score < CONFIDENCE_THRESHOLD:
         intent = "unknown"
 
-    # Only commerce actions that access account-specific data require login.
-    if user_id is None and intent in LOGIN_REQUIRED_INTENTS:
-        assistant_reply = (
-            "Please login to access your orders and personalized recommendations."
-        )
+    # Account-specific commerce actions must never execute for guest sessions.
+    guest_reply = guest_login_message(intent) if user_id is None else None
+    if guest_reply:
+        assistant_reply = guest_reply
     else:
         handler = get_intent_handler(intent)
         assistant_reply = handler.handle(user_id=user_id, message=resolved_message)

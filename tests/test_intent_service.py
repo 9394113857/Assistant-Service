@@ -188,6 +188,8 @@ class IntentServiceTests(unittest.TestCase):
         self.assertNotIn("cheaper_product", LOGIN_REQUIRED_INTENTS)
         self.assertIn("recommend_product", LOGIN_REQUIRED_INTENTS)
         self.assertIn("show_orders", LOGIN_REQUIRED_INTENTS)
+        self.assertIn("add_to_cart", LOGIN_REQUIRED_INTENTS)
+        self.assertIn("view_cart", LOGIN_REQUIRED_INTENTS)
 
     def test_natural_language_greetings_and_about_are_recognized(self):
         self.assertEqual(detect_intent("hello bro")[0], "greeting")

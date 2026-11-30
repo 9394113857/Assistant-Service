@@ -1,6 +1,7 @@
 import re
 
 from app.intents.base_handler import BaseIntentHandler
+from app.intents.product_detail_handler import handle_product_detail_request
 from app.services.intent_service import detect_intent
 from app.services.tool_router import handle_product_request
 
@@ -47,6 +48,9 @@ class ProductHandler(BaseIntentHandler):
                 message.lower(),
             ):
                 return "Which product would you like details or pricing for? Please mention its name."
+
+        if intent == "product_detail":
+            return handle_product_detail_request(message)
 
         try:
             response = handle_product_request(message=message)

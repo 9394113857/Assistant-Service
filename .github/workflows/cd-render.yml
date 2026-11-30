@@ -472,17 +472,13 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "======================================"
-          echo "⏳ RENDER APPLICATION STARTUP COUNTDOWN"
-          echo "======================================"
-
-          for ((remaining=30; remaining>=1; remaining--)); do
-            echo "Waiting ${remaining} seconds for Render startup..."
-            sleep 1
-          done
-
+          echo "Waiting 30 seconds for Render startup..."
+          sleep 1
+          echo "Waiting 29 seconds for Render startup..."
+          sleep 1
+          echo "Waiting 28 seconds for Render startup..."
+          sleep 27
           echo "✅ Startup wait completed after 30 seconds."
-          echo "======================================"
 
       # --------------------------------------------------------
       # STEP 6: VERIFY APPLICATION HEALTH AND DEPLOYED BUILD
@@ -496,36 +492,33 @@ jobs:
 
           HEALTH_URL="https://assistant-service-g24j.onrender.com/"
           EXPECTED_COMMIT="$COMMIT"
-          echo "Checking application: $HEALTH_URL"
+          echo "Checking application once: $HEALTH_URL"
           echo "Expected deployed commit: $EXPECTED_COMMIT"
 
-          for i in {1..15}; do
-            HTTP_CODE=$(curl --silent --show-error --output /tmp/assistant-health.json --write-out "%{http_code}" --connect-timeout 10 --max-time 20 "$HEALTH_URL" || true)
-            echo "Health check $i/15: HTTP $HTTP_CODE"
+          HTTP_CODE=$(curl --silent --show-error --output /tmp/assistant-health.json --write-out "%{http_code}" --connect-timeout 10 --max-time 20 "$HEALTH_URL" || true)
+          echo "Health check: HTTP $HTTP_CODE"
 
-            if [ "$HTTP_CODE" = "200" ]; then
-              echo "Live health response:"
-              cat /tmp/assistant-health.json
-              LIVE_COMMIT=$(jq -r '.build.commit // empty' /tmp/assistant-health.json 2>/dev/null || true)
-              LIVE_VERSION=$(jq -r '.build.version // empty' /tmp/assistant-health.json 2>/dev/null || true)
+          if [ "$HTTP_CODE" = "200" ]; then
+            echo "Live health response:"
+            cat /tmp/assistant-health.json
+            LIVE_COMMIT=$(jq -r '.build.commit // empty' /tmp/assistant-health.json 2>/dev/null || true)
+            LIVE_VERSION=$(jq -r '.build.version // empty' /tmp/assistant-health.json 2>/dev/null || true)
 
-              if [ "$LIVE_COMMIT" = "$EXPECTED_COMMIT" ]; then
-                {
-                  echo "DEPLOY_STATUS=SUCCESS"
-                  echo "LIVE_COMMIT=$LIVE_COMMIT"
-                  echo "LIVE_VERSION=$LIVE_VERSION"
-                  echo "HEALTH_HTTP_CODE=$HTTP_CODE"
-                } >> "$GITHUB_ENV"
-                echo "🟢 Service is UP and serving the expected commit."
-                exit 0
-              fi
-              echo "Live commit mismatch: live=${LIVE_COMMIT:-metadata-missing}, expected=$EXPECTED_COMMIT"
+            if [ "$LIVE_COMMIT" = "$EXPECTED_COMMIT" ]; then
+              {
+                echo "DEPLOY_STATUS=SUCCESS"
+                echo "LIVE_COMMIT=$LIVE_COMMIT"
+                echo "LIVE_VERSION=$LIVE_VERSION"
+                echo "HEALTH_HTTP_CODE=$HTTP_CODE"
+              } >> "$GITHUB_ENV"
+              echo "🟢 Service is UP and serving the expected commit."
+              exit 0
             fi
-            if [ "$i" -lt 15 ]; then sleep 10; fi
-          done
+            echo "Live commit mismatch: live=${LIVE_COMMIT:-metadata-missing}, expected=$EXPECTED_COMMIT"
+          fi
 
           echo "DEPLOY_STATUS=FAILED" >> "$GITHUB_ENV"
-          echo "🔴 Service did not report the expected deployed commit."
+          echo "🔴 The single health check did not confirm the expected deployed commit."
           exit 1
 
       # --------------------------------------------------------

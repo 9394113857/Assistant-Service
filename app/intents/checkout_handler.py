@@ -169,7 +169,8 @@ class CheckoutHandler(BaseIntentHandler):
                 return (
                     "The checkout result is unverified because the request timed out. "
                     "Please check your order history before doing anything else. If no matching order appears, "
-                    "retry the exact same CONFIRM CHECKOUT message with the same checkout_id, contact and address. "
+                    f"retry the exact same CONFIRM CHECKOUT message with checkout_id: {checkout_id.group(1)}, " 
+                    "and the same contact and address. "
                     "Do not generate a new checkout reference."
                 )
             return "Cart or checkout service took too long to respond. No order confirmation was received."

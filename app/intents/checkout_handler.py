@@ -129,7 +129,7 @@ class CheckoutHandler(BaseIntentHandler):
                         "to avoid deducting stock twice."
                     )
                 return "Checkout is still being verified. Please retry the same confirmation shortly."
-            if response.status_code != 201:
+            if response.status_code not in (200, 201):
                 return "Checkout service could not place your order. Please try again later."
 
             result = response.json()

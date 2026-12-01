@@ -1,3 +1,13 @@
+# HOW TO USE
+# 1) Run manually from main and choose status first.
+# 2) init only creates Flask-Migrate scaffolding when migrations/ is absent.
+# 3) commit requires COMMIT; it compares models to this repo's DATABASE_URL,
+#    creates a migration file on a separate database/automation-* branch, and opens a PR.
+# 4) Review the generated migration and back up the database before upgrade.
+# 5) apply/upgrade require exact confirmation and apply ALL pending migrations.
+# IMPORTANT: merging this workflow file never runs a database migration.
+# Each repository uses only its own Actions secret named DATABASE_URL.
+#
 # ============================================================
 # 🗄️ COMMON - Database Management (this repository only)
 # ============================================================

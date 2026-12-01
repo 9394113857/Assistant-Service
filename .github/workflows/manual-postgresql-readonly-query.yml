@@ -1,3 +1,13 @@
+# HOW TO USE
+# Run manually from main, paste exactly one PostgreSQL query, and type READ_ONLY.
+# Results are printed as CSV and JSON in the Actions logs for manual copying.
+# A single statement, allow-listed statement type, read-only transaction,
+# statement/lock timeouts, and a 200-row output cap are enforced.
+# Prefer a least-privilege read-only DATABASE_URL account. Transaction read-only
+# blocks ordinary database writes, but is not a sandbox for unsafe user-defined
+# functions or external side effects; inspect only trusted SQL.
+# This workflow does not alter migrations or deploy the application.
+#
 name: "🔎 Manual PostgreSQL Read-Only Query"
 
 on:

@@ -143,7 +143,7 @@ class CheckoutHandler(BaseIntentHandler):
                 "Stock is deducted for the confirmed items."
             )
         except requests.Timeout:
-            checkout_id = re.search(r"\\bcheckout_id\\s*:\\s*([0-9a-f-]{36})\\b", message or "", re.I)
+            checkout_id = re.search(r"\bcheckout_id\s*:\s*([0-9a-f-]{36})\b", message or "", re.I)
             if checkout_id:
                 return (
                     "The checkout result is unverified because the request timed out. "

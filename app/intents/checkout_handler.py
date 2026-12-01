@@ -1,4 +1,5 @@
 import re
+import uuid
 from urllib.parse import urlsplit, urlunsplit
 
 import requests
@@ -69,26 +70,41 @@ class CheckoutHandler(BaseIntentHandler):
 
             lines.append(f"Total: ₹{total:,.2f}")
             if not re.search(r"\b(confirm|place)\s+(?:my\s+)?(?:checkout|order)\b|\bconfirm checkout\b", (message or "").lower()):
+                checkout_request_id = str(uuid.uuid4())
+                lines.append(f"Checkout reference: {checkout_request_id}")
                 lines.append(
-                    "To place the order, reply exactly in this format: "
-                    "CONFIRM CHECKOUT contact: 9876543210 address: Your full delivery address. "
+                    "To place this order, reply exactly in this format: "
+                    f"CONFIRM CHECKOUT checkout_id: {checkout_request_id} "
+                    "contact: 9876543210 address: Your full delivery address. "
+                    "Keep the same checkout_id if you need to retry this confirmation. "
                     "No order will be created until you explicitly confirm."
-                )
+                ))
                 return "\n".join(lines)
 
-            contact_match = re.search(r"\bcontact\s*:\s*(\+?[\d\s()-]{7,20})", message or "", re.I)
-            address_match = re.search(r"\baddress\s*:\s*(.+)$", message or "", re.I | re.S)
-            contact = re.sub(r"\s+", "", contact_match.group(1)) if contact_match else ""
+            checkout_id_match = re.search(
+                r"\\bcheckout_id\\s*:\\s*([0-9a-f-]{36})\\b", message or "", re.I
+            )
+            contact_match = re.search(r"\\bcontact\\s*:\\s*(\\+?[\\d\\s()-]{7,20})", message or "", re.I)
+            address_match = re.search(r"\\baddress\\s*:\\s*(.+)$", message or "", re.I | re.S)
+            checkout_request_id = checkout_id_match.group(1) if checkout_id_match else ""
+            contact = re.sub(r"\\s+", "", contact_match.group(1)) if contact_match else ""
             address = address_match.group(1).strip() if address_match else ""
-            if not contact or not re.fullmatch(r"\+?\d{7,15}", contact) or not address:
+            if (
+                not checkout_request_id
+                or not contact
+                or not re.fullmatch(r"\\+?\\d{7,15}", contact)
+                or not address
+            ):
                 return (
-                    "I still need valid checkout details. Please reply: "
-                    "CONFIRM CHECKOUT contact: 9876543210 address: Your full delivery address."
+                    "I still need the checkout reference and valid delivery details. "
+                    "Please use the exact checkout_id from your checkout summary: "
+                    "CONFIRM CHECKOUT checkout_id: YOUR_CHECKOUT_ID "
+                    "contact: 9876543210 address: Your full delivery address."
                 )
 
             response = requests.post(
                 checkout_url,
-                json={"contact": contact, "address": address},
+                json={"contact": contact, "address": address, "checkout_request_id": checkout_request_id},
                 headers=headers,
                 timeout=PRODUCT_REQUEST_TIMEOUT,
             )

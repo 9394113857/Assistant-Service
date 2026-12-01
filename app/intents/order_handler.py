@@ -32,13 +32,13 @@ class OrderHandler(BaseIntentHandler):
         text = (message or "").lower()
 
         try:
-            if re.search(r"\b(cancel|cancellation)\b", text):
+            if re.search(r"\\b(cancel|cancellation)\\b", text):
                 return self._cancel(base, headers, message)
-            detail_match = re.search(r"\border\s*#?\s*(\d+)\b", text)
-            if re.search(r"\b(details?|items?)\b", text):
+            detail_match = re.search(r"\\border\\s*#?\\s*(\\d+)\\b", text)
+            if re.search(r"\\b(details?|items?)\\b", text):
                 if detail_match:
                     return self._details(base, headers, detail_match.group(1))
-                if re.search(r"\b(latest|last|recent)\b", text):
+                if re.search(r"\\b(latest|last|recent)\\b", text):
                     return self._latest_details(base, headers)
             return self._list(base, headers)
         except requests.Timeout:
@@ -67,7 +67,7 @@ class OrderHandler(BaseIntentHandler):
                     f"- Order #{item.get('order_id')} | Status: {item.get('status')} "
                     f"| Total: ₹{float(item.get('total_price') or 0):,.2f}"
                 )
-        return "\n".join(lines)
+        return "\\n".join(lines)
 
     def _latest_details(self, base, headers):
         response = requests.get(base, headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT)
@@ -101,31 +101,84 @@ class OrderHandler(BaseIntentHandler):
                 f"- Product ID {item.get('product_id')} | Variant ID {item.get('variant_id')} "
                 f"| Quantity {item.get('quantity')} | Price ₹{float(item.get('price') or 0):,.2f}"
             )
-        return "\n".join(lines)
+        return "\\n".join(lines)
 
     def _cancel(self, base, headers, message):
-        explicit = re.search(r"\border\s*#?\s*(\d+)\b", message or "", re.I)
-        response = requests.get(base, headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT)
-        if response.status_code == 401:
-            return "Your session has expired. Please log in again."
-        if response.status_code != 200:
-            return "Could not retrieve your orders to identify the cancellation request."
-        payload = response.json()
-        orders = payload.get("orders") if isinstance(payload, dict) else None
-        if not isinstance(orders, list):
-            return "Order service returned an unexpected response."
-        if explicit:
-            selected = next(
-                (o for o in orders if str(o.get("order_id")) == explicit.group(1)),
-                None,
+        text = (message or "").strip()
+        lower = text.lower()
+
+        # Process questions are informational and must never trigger a mutation.
+        if re.search(
+            r"\\b(how\\s+(?:do|can)\\s+i|what\\s+is\\s+the\\s+process|"
+            r"steps?\\s+to|process\\s+for)\\b",
+            lower,
+        ):
+            return (
+                "To cancel an order, ask me to cancel a specific order. "
+                "I will show the order and ask you to confirm before submitting cancellation."
             )
-        else:
-            selected = next((o for o in orders if o.get("status") == "placed"), None)
-        if not selected:
-            return "I couldn't find an eligible placed order to cancel in your account."
-        order_id = selected.get("order_id")
+
+        confirmation = re.search(
+            r"\\bconfirm\\s+(?:the\\s+)?(?:cancel|cancellation)\\s+"
+            r"(?:of\\s+)?order\\s*#?\\s*(\\d+)\\b",
+            text,
+            re.I,
+        )
+        explicit = re.search(r"\\border\\s*#?\\s*(\\d+)\\b", text, re.I)
+
+        if not confirmation:
+            if explicit:
+                order_id = explicit.group(1)
+                selected_response = requests.get(
+                    f"{base}{order_id}", headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT
+                )
+                if selected_response.status_code in {401, 403, 404}:
+                    return "That order could not be found for your account."
+                if selected_response.status_code != 200:
+                    return "Could not verify that order. Please try again."
+                selected = selected_response.json()
+            else:
+                response = requests.get(base, headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT)
+                if response.status_code == 401:
+                    return "Your session has expired. Please log in again."
+                if response.status_code != 200:
+                    return "Could not retrieve your orders to identify the cancellation request."
+                payload = response.json()
+                orders = payload.get("orders") if isinstance(payload, dict) else None
+                if not isinstance(orders, list):
+                    return "Order service returned an unexpected response."
+                selected = next((o for o in orders if o.get("status") == "placed"), None)
+                if not selected:
+                    return "I couldn't find an eligible placed order to cancel in your recent orders."
+                order_id = selected.get("order_id")
+
+            order_id = selected.get("order_id", order_id if explicit else None)
+            if not order_id:
+                return "Order service returned an invalid order record."
+            if selected.get("status") != "placed":
+                return f"Order #{order_id} cannot be cancelled because its status is {selected.get('status')}."
+            return (
+                f"Please confirm: do you want me to cancel order #{order_id}? "
+                f"Reply exactly: CONFIRM CANCEL ORDER #{order_id}. "
+                "No cancellation has been submitted yet."
+            )
+
+        order_id = confirmation.group(1)
+        # Fetch by ID instead of searching only the current page of the order list.
+        # The authenticated detail endpoint enforces that this order belongs to the user.
+        selected_response = requests.get(
+            f"{base}{order_id}", headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT
+        )
+        if selected_response.status_code in {401, 403, 404}:
+            return "That order could not be found for your account."
+        if selected_response.status_code != 200:
+            return "Could not verify that order before cancellation. Please try again."
+        selected = selected_response.json()
+        if str(selected.get("order_id")) != str(order_id):
+            return "Order service returned a mismatched order record."
         if selected.get("status") != "placed":
             return f"Order #{order_id} cannot be cancelled because its status is {selected.get('status')}."
+
         cancel_response = requests.patch(
             f"{base}{order_id}/cancel",
             headers=headers,

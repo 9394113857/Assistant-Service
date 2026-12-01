@@ -32,13 +32,13 @@ class OrderHandler(BaseIntentHandler):
         text = (message or "").lower()
 
         try:
-            if re.search(r"\\b(cancel|cancellation)\\b", text):
+            if re.search(r"\b(cancel|cancellation)\b", text):
                 return self._cancel(base, headers, message)
-            detail_match = re.search(r"\\border\\s*#?\\s*(\\d+)\\b", text)
-            if re.search(r"\\b(details?|items?)\\b", text):
+            detail_match = re.search(r"\border\s*#?\s*(\d+)\b", text)
+            if re.search(r"\b(details?|items?)\b", text):
                 if detail_match:
                     return self._details(base, headers, detail_match.group(1))
-                if re.search(r"\\b(latest|last|recent)\\b", text):
+                if re.search(r"\b(latest|last|recent)\b", text):
                     return self._latest_details(base, headers)
             return self._list(base, headers)
         except requests.Timeout:
@@ -67,7 +67,7 @@ class OrderHandler(BaseIntentHandler):
                     f"- Order #{item.get('order_id')} | Status: {item.get('status')} "
                     f"| Total: ₹{float(item.get('total_price') or 0):,.2f}"
                 )
-        return "\\n".join(lines)
+        return "\n".join(lines)
 
     def _latest_details(self, base, headers):
         response = requests.get(base, headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT)
@@ -101,7 +101,7 @@ class OrderHandler(BaseIntentHandler):
                 f"- Product ID {item.get('product_id')} | Variant ID {item.get('variant_id')} "
                 f"| Quantity {item.get('quantity')} | Price ₹{float(item.get('price') or 0):,.2f}"
             )
-        return "\\n".join(lines)
+        return "\n".join(lines)
 
     def _cancel(self, base, headers, message):
         text = (message or "").strip()
@@ -109,8 +109,8 @@ class OrderHandler(BaseIntentHandler):
 
         # Process questions are informational and must never trigger a mutation.
         if re.search(
-            r"\\b(how\\s+(?:do|can)\\s+i|what\\s+is\\s+the\\s+process|"
-            r"steps?\\s+to|process\\s+for)\\b",
+            r"\b(how\s+(?:do|can)\s+i|what\s+is\s+the\s+process|"
+            r"steps?\s+to|process\s+for)\b",
             lower,
         ):
             return (
@@ -119,12 +119,12 @@ class OrderHandler(BaseIntentHandler):
             )
 
         confirmation = re.search(
-            r"\\bconfirm\\s+(?:the\\s+)?(?:cancel|cancellation)\\s+"
-            r"(?:of\\s+)?order\\s*#?\\s*(\\d+)\\b",
+            r"\bconfirm\s+(?:the\s+)?(?:cancel|cancellation)\s+"
+            r"(?:of\s+)?order\s*#?\s*(\d+)\b",
             text,
             re.I,
         )
-        explicit = re.search(r"\\border\\s*#?\\s*(\\d+)\\b", text, re.I)
+        explicit = re.search(r"\border\s*#?\s*(\d+)\b", text, re.I)
 
         if not confirmation:
             if explicit:

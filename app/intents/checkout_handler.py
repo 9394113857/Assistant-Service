@@ -78,7 +78,7 @@ class CheckoutHandler(BaseIntentHandler):
                     "contact: 9876543210 address: Your full delivery address. "
                     "Keep the same checkout_id if you need to retry this confirmation. "
                     "No order will be created until you explicitly confirm."
-                ))
+                )
                 return "\n".join(lines)
 
             checkout_id_match = re.search(

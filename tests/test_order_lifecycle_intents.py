@@ -7,7 +7,13 @@ from app.services.intent_service import detect_intent
 class OrderLifecycleIntentTests(unittest.TestCase):
     def test_guest_checkout_and_confirmation_are_protected(self):
         self.assertEqual(detect_intent("Checkout")[0], "checkout")
-        self.assertEqual(detect_intent("Confirm checkout contact: 9876543210 address: 1 Main Road")[0], "checkout_confirm")
+        self.assertEqual(
+            detect_intent(
+                "CONFIRM CHECKOUT checkout_id: a4f5d6e7-1234-4abc-8def-123456789001 "
+                "contact: 9876543210 address: 1 Main Road"
+            )[0],
+            "checkout_confirm",
+        )
         self.assertEqual(
             guest_login_message("checkout"),
             "Please log in to proceed with checkout.",

@@ -2,6 +2,7 @@ import unittest
 
 from app.services.assistant_orchestrator import guest_login_message
 from app.services.intent_service import detect_intent
+from app.services.ml_intent_scope import INITIAL_ML_INTENTS, SUPPORTED_REVIEW_INTENTS
 
 
 class OrderLifecycleIntentTests(unittest.TestCase):
@@ -38,6 +39,11 @@ class OrderLifecycleIntentTests(unittest.TestCase):
     def test_public_product_browsing_remains_public(self):
         self.assertEqual(detect_intent("Show all products")[0], "show_products")
         self.assertIsNone(guest_login_message("show_products"))
+
+    def test_new_lifecycle_intents_are_reviewable_without_expanding_initial_ml_scope(self):
+        for intent in ("checkout", "checkout_confirm", "show_order_details"):
+            self.assertIn(intent, SUPPORTED_REVIEW_INTENTS)
+            self.assertNotIn(intent, INITIAL_ML_INTENTS)
 
 
 if __name__ == "__main__":

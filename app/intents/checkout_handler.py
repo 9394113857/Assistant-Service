@@ -1,3 +1,5 @@
+import hashlib
+import json
 import re
 import uuid
 from urllib.parse import urlsplit, urlunsplit
@@ -16,6 +18,11 @@ def _endpoint(configured_url, path):
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         return None
     return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
+
+
+def _cart_fingerprint(items):
+    canonical = json.dumps(items, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 class CheckoutHandler(BaseIntentHandler):
@@ -75,10 +82,12 @@ class CheckoutHandler(BaseIntentHandler):
             lines.append(f"Total: ₹{total:,.2f}")
             if not re.search(r"\b(confirm|place)\s+(?:my\s+)?(?:checkout|order)\b|\bconfirm checkout\b", (message or "").lower()):
                 checkout_request_id = str(uuid.uuid4())
+                cart_hash = _cart_fingerprint(items)
                 lines.append(f"Checkout reference: {checkout_request_id}")
+                lines.append(f"Cart verification: {cart_hash}")
                 lines.append(
                     "To place this order, reply exactly in this format: "
-                    f"CONFIRM CHECKOUT checkout_id: {checkout_request_id} "
+                    f"CONFIRM CHECKOUT checkout_id: {checkout_request_id} cart_hash: {cart_hash} "
                     "contact: 9876543210 address: Your full delivery address. "
                     "Keep the same checkout_id if you need to retry this confirmation. "
                     "No order will be created until you explicitly confirm."
@@ -90,11 +99,14 @@ class CheckoutHandler(BaseIntentHandler):
             )
             contact_match = re.search(r"\bcontact\s*:\s*(\+?[\d\s()-]{7,20})", message or "", re.I)
             address_match = re.search(r"\baddress\s*:\s*(.+)$", message or "", re.I | re.S)
+            cart_hash_match = re.search(r"\\bcart_hash\\s*:\\s*([0-9a-f]{64})\\b", message or "", re.I)
             checkout_request_id = checkout_id_match.group(1) if checkout_id_match else ""
+            cart_hash = cart_hash_match.group(1).lower() if cart_hash_match else ""
             contact = re.sub(r"\s+", "", contact_match.group(1)) if contact_match else ""
             address = address_match.group(1).strip() if address_match else ""
             if (
                 not checkout_request_id
+                or not cart_hash
                 or not contact
                 or not re.fullmatch(r"\+?\d{7,15}", contact)
                 or not address
@@ -102,8 +114,17 @@ class CheckoutHandler(BaseIntentHandler):
                 return (
                     "I still need the checkout reference and valid delivery details. "
                     "Please use the exact checkout_id from your checkout summary: "
-                    "CONFIRM CHECKOUT checkout_id: YOUR_CHECKOUT_ID "
+                    "CONFIRM CHECKOUT checkout_id: YOUR_CHECKOUT_ID cart_hash: YOUR_CART_HASH "
                     "contact: 9876543210 address: Your full delivery address."
+                )
+
+            # A non-empty cart must still match the exact preview the customer confirmed.
+            # An empty cart is allowed only to let the backend replay the same idempotent
+            # checkout after a successful order already cleared it.
+            if items and _cart_fingerprint(items) != cart_hash:
+                return (
+                    "Your cart changed after the checkout preview. No order was placed. "
+                    "Please request checkout again, review the updated items and total, then confirm the new reference."
                 )
 
             response = requests.post(

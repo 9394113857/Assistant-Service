@@ -47,7 +47,7 @@ class CheckoutHandler(BaseIntentHandler):
             if not isinstance(items, list):
                 return "Cart service returned an unexpected response."
             is_confirmation = bool(re.search(
-                r"\\b(confirm|place)\\s+(?:my\\s+)?(?:checkout|order)\\b|\\bconfirm checkout\\b",
+                r"\b(confirm|place)\s+(?:my\s+)?(?:checkout|order)\b|\bconfirm checkout\b",
                 (message or "").lower()
             ))
             if not items and not is_confirmation:

@@ -82,17 +82,17 @@ class CheckoutHandler(BaseIntentHandler):
                 return "\n".join(lines)
 
             checkout_id_match = re.search(
-                r"\\bcheckout_id\\s*:\\s*([0-9a-f-]{36})\\b", message or "", re.I
+                r"\bcheckout_id\s*:\s*([0-9a-f-]{36})\b", message or "", re.I
             )
-            contact_match = re.search(r"\\bcontact\\s*:\\s*(\\+?[\\d\\s()-]{7,20})", message or "", re.I)
-            address_match = re.search(r"\\baddress\\s*:\\s*(.+)$", message or "", re.I | re.S)
+            contact_match = re.search(r"\bcontact\s*:\s*(\+?[\d\s()-]{7,20})", message or "", re.I)
+            address_match = re.search(r"\baddress\s*:\s*(.+)$", message or "", re.I | re.S)
             checkout_request_id = checkout_id_match.group(1) if checkout_id_match else ""
-            contact = re.sub(r"\\s+", "", contact_match.group(1)) if contact_match else ""
+            contact = re.sub(r"\s+", "", contact_match.group(1)) if contact_match else ""
             address = address_match.group(1).strip() if address_match else ""
             if (
                 not checkout_request_id
                 or not contact
-                or not re.fullmatch(r"\\+?\\d{7,15}", contact)
+                or not re.fullmatch(r"\+?\d{7,15}", contact)
                 or not address
             ):
                 return (

@@ -22,7 +22,7 @@ on:
         type: string
         default: "database schema update"
       confirmation:
-        description: "Type GENERATE, APPLY, or UPGRADE for the matching operation"
+        description: "Type COMMIT, APPLY, or UPGRADE for the matching operation"
         required: false
         type: string
 

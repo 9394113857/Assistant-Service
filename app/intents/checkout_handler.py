@@ -99,7 +99,7 @@ class CheckoutHandler(BaseIntentHandler):
             )
             contact_match = re.search(r"\bcontact\s*:\s*(\+?[\d\s()-]{7,20})", message or "", re.I)
             address_match = re.search(r"\baddress\s*:\s*(.+)$", message or "", re.I | re.S)
-            cart_hash_match = re.search(r"\\bcart_hash\\s*:\\s*([0-9a-f]{64})\\b", message or "", re.I)
+            cart_hash_match = re.search(r"\bcart_hash\s*:\s*([0-9a-f]{64})\b", message or "", re.I)
             checkout_request_id = checkout_id_match.group(1) if checkout_id_match else ""
             cart_hash = cart_hash_match.group(1).lower() if cart_hash_match else ""
             contact = re.sub(r"\s+", "", contact_match.group(1)) if contact_match else ""

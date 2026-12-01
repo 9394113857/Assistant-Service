@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 import requests
 from flask import Flask
 
-from app.intents.checkout_handler import CheckoutHandler
+from app.intents.checkout_handler import CheckoutHandler, _cart_fingerprint
 from app.intents.order_handler import OrderHandler
 
 
@@ -125,8 +125,10 @@ class OrderLifecycleHandlerTests(unittest.TestCase):
         get.return_value = response
         post.side_effect = requests.Timeout()
         checkout_id = "a4f5d6e7-1234-4abc-8def-123456789001"
+        cart_items = [{"name": "Laptop", "quantity": 1, "price": 50000}]
+        cart_hash = _cart_fingerprint(cart_items)
         message = (
-            f"CONFIRM CHECKOUT checkout_id: {checkout_id} "
+            f"CONFIRM CHECKOUT checkout_id: {checkout_id} cart_hash: {cart_hash} "
             "contact: 9876543210 address: 1 Main Road"
         )
 
@@ -138,6 +140,31 @@ class OrderLifecycleHandlerTests(unittest.TestCase):
         self.assertIn(checkout_id, result)
         self.assertIn("Do not generate a new checkout reference", result)
         self.assertEqual(post.call_args.kwargs["json"]["checkout_request_id"], checkout_id)
+
+    @patch("app.intents.checkout_handler.CART_SERVICE_URL", "https://cart.example.com")
+    @patch("app.intents.checkout_handler.ORDER_SERVICE_URL", "https://orders.example.com")
+    @patch("app.intents.checkout_handler.requests.post")
+    @patch("app.intents.checkout_handler.requests.get")
+    def test_changed_cart_is_not_submitted_for_checkout(self, get, post):
+        response = Mock(status_code=200)
+        response.json.return_value = [
+            {"name": "Laptop", "quantity": 2, "price": 50000}
+        ]
+        get.return_value = response
+        preview_hash = _cart_fingerprint(
+            [{"name": "Laptop", "quantity": 1, "price": 50000}]
+        )
+        message = (
+            "CONFIRM CHECKOUT checkout_id: a4f5d6e7-1234-4abc-8def-123456789001 "
+            f"cart_hash: {preview_hash} contact: 9876543210 address: 1 Main Road"
+        )
+
+        with self._request_context():
+            result = CheckoutHandler().handle(7, message)
+
+        self.assertIn("cart changed after the checkout preview", result)
+        self.assertIn("No order was placed", result)
+        post.assert_not_called()
 
 
 if __name__ == "__main__":

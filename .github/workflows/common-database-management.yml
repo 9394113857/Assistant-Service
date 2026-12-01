@@ -13,11 +13,11 @@ on:
         options:
           - status
           - init
-          - generate
+          - commit
           - apply
           - upgrade
       migration_message:
-        description: "Migration description (used only for generate)"
+        description: "Migration description (used only for commit)"
         required: false
         type: string
         default: "database schema update"
@@ -96,8 +96,8 @@ jobs:
           flask db current
           echo "📌 Repository migration heads:"
           flask db heads
-          echo "🕘 Recent migration history:"
-          flask db history -r -5:
+          echo "🕘 Migration history:"
+          flask db history
           echo "✅ Read-only status check completed."
 
       - name: "🧱 Initialize Alembic only when missing"
@@ -116,20 +116,20 @@ jobs:
           echo "✅ Migration scaffolding initialized."
 
       - name: "🧪 Validate migration generation confirmation"
-        if: ${{ inputs.operation == 'generate' }}
+        if: ${{ inputs.operation == 'commit' }}
         env:
           CONFIRMATION: ${{ inputs.confirmation }}
         run: |
           set -euo pipefail
-          if [[ "$CONFIRMATION" != "GENERATE" ]]; then
-            echo "::error::Type GENERATE in confirmation to create a migration PR."
+          if [[ "$CONFIRMATION" != "COMMIT" ]]; then
+            echo "::error::Type COMMIT in confirmation to create a migration PR."
             exit 1
           fi
-          echo "✅ Migration generation confirmed."
+          echo "✅ Migration generation/commit confirmed."
 
       - name: "📝 Generate migration from current models"
         id: generate
-        if: ${{ inputs.operation == 'generate' }}
+        if: ${{ inputs.operation == 'commit' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           FLASK_APP: run.py
@@ -180,7 +180,7 @@ jobs:
           echo "🎉 Database upgrade command completed successfully."
 
       - name: "🌿 Create migration branch, commit, and open PR"
-        if: ${{ (inputs.operation == 'generate' && steps.generate.outputs.changed == 'true') || inputs.operation == 'init' }}
+        if: ${{ (inputs.operation == 'commit' && steps.generate.outputs.changed == 'true') || inputs.operation == 'init' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash

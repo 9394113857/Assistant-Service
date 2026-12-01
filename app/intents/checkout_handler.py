@@ -46,7 +46,11 @@ class CheckoutHandler(BaseIntentHandler):
             items = cart_response.json()
             if not isinstance(items, list):
                 return "Cart service returned an unexpected response."
-            if not items:
+            is_confirmation = bool(re.search(
+                r"\\b(confirm|place)\\s+(?:my\\s+)?(?:checkout|order)\\b|\\bconfirm checkout\\b",
+                (message or "").lower()
+            ))
+            if not items and not is_confirmation:
                 return "Your cart is empty. Add products before checkout."
 
             total = 0.0
@@ -125,7 +129,7 @@ class CheckoutHandler(BaseIntentHandler):
                     return (
                         f"Checkout for order #{pending.get('order_id')} is still processing. "
                         "No final order confirmation is available yet. Retry the same CONFIRM CHECKOUT "
-                        "message with the same contact and address; the backend uses a stable operation key "
+                        "message with the same checkout_id, contact and address; the backend uses a stable operation key "
                         "to avoid deducting stock twice."
                     )
                 return "Checkout is still being verified. Please retry the same confirmation shortly."

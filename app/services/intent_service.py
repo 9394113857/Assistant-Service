@@ -2,8 +2,7 @@ import re
 
 """Rule-based intent detection for the web assistant.
 
-Keep intent names aligned with app/services/intent_registry.py. The returned
-model-version value identifies the rule set that produced the prediction.
+Keep intent names aligned with app/services/intent_registry.py.
 """
 
 
@@ -47,6 +46,16 @@ def detect_intent(message: str):
     )
     if any(re.search(pattern, msg) for pattern in greeting_patterns):
         return "greeting", 0.96, "rule_v4"
+
+    # Explicit order lifecycle actions take precedence over generic order lookup.
+    if re.search(r"\b(confirm|place)\s+(?:my\s+)?(?:checkout|order)\b|\bconfirm checkout\b", msg):
+        return "checkout_confirm", 0.98, "rule_v5"
+    if re.search(r"\b(checkout|proceed to checkout|go to checkout)\b", msg):
+        return "checkout", 0.97, "rule_v5"
+    if re.search(r"\b(cancel|cancellation)\b.*\b(order|purchase)\b|\b(cancel my (?:last|latest) order)\b", msg):
+        return "cancel_order", 0.97, "rule_v5"
+    if re.search(r"\b(order|orders)\b.*\b(details?|items?)\b|\b(details?|items?)\b.*\b(order|orders)\b", msg):
+        return "show_order_details", 0.94, "rule_v5"
 
     # Explicit cart actions must not fall through to product catalogue search.
     if re.search(r"\b(add|put|move)\b.*\b(cart|basket)\b", msg):
@@ -97,13 +106,9 @@ def detect_intent(message: str):
     if re.search(r"\b(order|orders)\b", msg):
         return "show_orders", 0.92, "rule_v4"
 
-    if re.search(
-        r"\b(costliest|most expensive|highest[- ]priced|highest price|priciest|dearest)\b",
-        msg,
-    ):
+    if re.search(r"\b(costliest|most expensive|highest[- ]priced|highest price|priciest|dearest)\b", msg):
         return "costliest_product", 0.94, "rule_v4"
 
-    # Explicit recommendation language wins over a bare product-category mention.
     if re.search(
         r"\b(personalized|personalised|my recommendations|recommendations for me|"
         r"based on my (orders|history|purchases)|recommend|recommendation|suggest)\b",
@@ -111,7 +116,6 @@ def detect_intent(message: str):
     ):
         return "recommend_product", 0.92, "rule_v4"
 
-    # Advice is requirement-led product selection, not price-only filtering.
     if re.search(
         r"\b(help me choose|help choosing|choose a suitable|select a product|"
         r"for programming|for office work|for gaming|for photography|for video editing|"
@@ -120,10 +124,7 @@ def detect_intent(message: str):
     ):
         return "product_advice", 0.90, "rule_v4"
 
-    if re.search(
-        r"\b(cheapest|cheaper|lowest[- ]priced|lowest price|least expensive)\b",
-        msg,
-    ):
+    if re.search(r"\b(cheapest|cheaper|lowest[- ]priced|lowest price|least expensive)\b", msg):
         return "cheaper_product", 0.94, "rule_v4"
 
     if re.search(
@@ -150,7 +151,6 @@ def detect_intent(message: str):
     ):
         return "show_products", 0.90, "rule_v4"
 
-    # Require a meaningful subject; do not send "what is this?" or gibberish to search.
     factual_pattern = (
         r"\b(capital of|what is|what are|who is|where is|when was|"
         r"how does|why does|which country|which city)\s+"

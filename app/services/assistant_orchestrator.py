@@ -9,20 +9,26 @@ from app.services.followup_resolver import resolve_followup
 
 CONFIDENCE_THRESHOLD = 0.60
 
-# Keep these names aligned with intent_service.py and intent_registry.py.
+# Account-specific commerce actions must remain protected for guest sessions.
 LOGIN_REQUIRED_INTENTS = {
-    "add_to_cart", "view_cart",
-    "order", "show_orders", "track_order",
-    "recommendation", "recommend_product",
+    "add_to_cart", "view_cart", "checkout", "checkout_confirm",
+    "order", "show_orders", "track_order", "show_order_details",
+    "cancel_order", "recommendation", "recommend_product",
 }
 
 
 def guest_login_message(intent):
-    """Return a login prompt for private actions, or None for public intents."""
-    if intent == "add_to_cart":
-        return "Please log in to add products to your cart."
-    if intent == "view_cart":
-        return "Please log in to view your cart."
+    """Return a specific login prompt for private actions."""
+    prompts = {
+        "add_to_cart": "Please log in to add products to your cart.",
+        "view_cart": "Please log in to view your cart.",
+        "checkout": "Please log in to proceed with checkout.",
+        "checkout_confirm": "Please log in before confirming checkout.",
+        "cancel_order": "Please log in to cancel your order.",
+        "show_order_details": "Please log in to view your order details.",
+    }
+    if intent in prompts:
+        return prompts[intent]
     if intent in LOGIN_REQUIRED_INTENTS:
         return "Please log in to access your orders and personalized recommendations."
     return None
@@ -38,7 +44,6 @@ def process_user_message(user_id, message):
             "model_version": "rule_v3",
         }
 
-    # Session management
     session = (
         ChatSession.query
         .filter_by(user_id=user_id)
@@ -51,7 +56,6 @@ def process_user_message(user_id, message):
         db.session.add(session)
         db.session.commit()
 
-    # Load recent conversation context
     recent_messages = (
         ChatMessage.query
         .filter_by(session_id=session.id)
@@ -77,7 +81,6 @@ def process_user_message(user_id, message):
     if confidence_score is None or confidence_score < CONFIDENCE_THRESHOLD:
         intent = "unknown"
 
-    # Account-specific commerce actions must never execute for guest sessions.
     guest_reply = guest_login_message(intent) if user_id is None else None
     if guest_reply:
         assistant_reply = guest_reply

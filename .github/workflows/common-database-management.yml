@@ -1,0 +1,222 @@
+# ============================================================
+# 🗄️ COMMON - Database Management (this repository only)
+# ============================================================
+name: "🗄️ Common - Database Management"
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "Choose what to do with THIS repository's database"
+        required: true
+        type: choice
+        options:
+          - status
+          - init
+          - generate
+          - apply
+          - upgrade
+      migration_message:
+        description: "Migration description (used only for generate)"
+        required: false
+        type: string
+        default: "database schema update"
+      confirmation:
+        description: "Type GENERATE, APPLY, or UPGRADE for the matching operation"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: database-management-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  database-management:
+    name: "🧭 Database - ${{ inputs.operation }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: "🛑 Safety - main branch only"
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" != "refs/heads/main" ]]; then
+            echo "::error::Run this workflow from the main branch only."
+            exit 1
+          fi
+          echo "✅ Repository: ${GITHUB_REPOSITORY}"
+          echo "✅ Branch: main"
+          echo "✅ Operation: ${{ inputs.operation }}"
+          echo "🔒 This workflow uses only this repository's DATABASE_URL secret."
+
+      - name: "📥 Checkout repository"
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: "🐍 Set up Python"
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: "📦 Install project dependencies"
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          echo "✅ Dependencies installed."
+
+      - name: "🔐 Validate this repository's database secret"
+        if: ${{ inputs.operation != 'init' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${DATABASE_URL:-}" ]]; then
+            echo "::error::Add DATABASE_URL in this repository's Settings → Secrets and variables → Actions."
+            exit 1
+          fi
+          echo "✅ DATABASE_URL is present. Secret value is never printed."
+
+      - name: "🧭 Show database status"
+        if: ${{ inputs.operation == 'status' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          FLASK_APP: run.py
+        run: |
+          set -euo pipefail
+          echo "🔎 Current database revision:"
+          flask db current
+          echo "📌 Repository migration heads:"
+          flask db heads
+          echo "🕘 Recent migration history:"
+          flask db history -r -5:
+          echo "✅ Read-only status check completed."
+
+      - name: "🧱 Initialize Alembic only when missing"
+        if: ${{ inputs.operation == 'init' }}
+        env:
+          FLASK_APP: run.py
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -d migrations ]]; then
+            echo "⏭️ migrations/ already exists. Initialization skipped; existing migration history is preserved."
+            exit 0
+          fi
+          echo "🧱 No migrations/ directory found. Initializing Flask-Migrate..."
+          flask db init
+          echo "✅ Migration scaffolding initialized."
+
+      - name: "🧪 Validate migration generation confirmation"
+        if: ${{ inputs.operation == 'generate' }}
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          if [[ "$CONFIRMATION" != "GENERATE" ]]; then
+            echo "::error::Type GENERATE in confirmation to create a migration PR."
+            exit 1
+          fi
+          echo "✅ Migration generation confirmed."
+
+      - name: "📝 Generate migration from current models"
+        id: generate
+        if: ${{ inputs.operation == 'generate' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          FLASK_APP: run.py
+          MIGRATION_MESSAGE: ${{ inputs.migration_message }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          MESSAGE="${MIGRATION_MESSAGE:-database schema update}"
+          echo "🔍 Comparing loaded SQLAlchemy models with the database schema..."
+          flask db migrate -m "$MESSAGE"
+          if [[ -z "$(git status --porcelain -- migrations/versions)" ]]; then
+            echo "⏭️ No new migration file was generated. No PR is needed."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "✅ New migration file(s) generated:"
+            git status --short -- migrations/versions
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: "🛡️ Validate database-change confirmation"
+        if: ${{ inputs.operation == 'apply' || inputs.operation == 'upgrade' }}
+        env:
+          OPERATION: ${{ inputs.operation }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXPECTED="$OPERATION"
+          if [[ "$CONFIRMATION" != "$EXPECTED" ]]; then
+            echo "::error::For operation '$OPERATION', type '$EXPECTED' in confirmation. No database changes were made."
+            exit 1
+          fi
+          echo "✅ Explicit database-change confirmation received."
+
+      - name: "🚀 Apply pending migrations"
+        if: ${{ inputs.operation == 'apply' || inputs.operation == 'upgrade' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          FLASK_APP: run.py
+        run: |
+          set -euo pipefail
+          echo "⚠️ Applying all pending migrations to this repository's configured database..."
+          flask db upgrade
+          echo "🔎 Verifying database revision after upgrade:"
+          flask db current
+          echo "📌 Expected migration heads:"
+          flask db heads
+          echo "🎉 Database upgrade command completed successfully."
+
+      - name: "🌿 Create migration branch, commit, and open PR"
+        if: ${{ (inputs.operation == 'generate' && steps.generate.outputs.changed == 'true') || inputs.operation == 'init' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$(git status --porcelain)" ]]; then
+            echo "⏭️ No files changed; no branch or PR required."
+            exit 0
+          fi
+          BRANCH="database/automation-${GITHUB_RUN_ID}"
+          git switch -c "$BRANCH"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add migrations
+          if git diff --cached --quiet; then
+            echo "⏭️ No migration files to commit."
+            exit 0
+          fi
+          git commit -m "chore(db): initialize or generate migration"
+          git push origin "$BRANCH"
+          gh pr create --base main --head "$BRANCH" \
+            --title "chore(db): automated migration update" \
+            --body "## 🗄️ Automated database migration update
+
+          - Generated by the Common Database Management workflow.
+          - Review every generated operation before merging.
+          - This PR does not apply the migration to the database.
+          - Apply it later using the `apply` or `upgrade` workflow operation with explicit confirmation.
+
+          ⚠️ Verify destructive changes, defaults, nullability, indexes, and data backfills before merging."
+          echo "🎉 Migration PR created successfully."
+
+      - name: "📋 Final run summary"
+        if: always()
+        run: |
+          echo "🏁 Database workflow finished."
+          echo "🏷️ Repository: ${GITHUB_REPOSITORY}"
+          echo "⚙️ Requested operation: ${{ inputs.operation }}"
+          echo "🔐 No database URL or password is printed in logs."

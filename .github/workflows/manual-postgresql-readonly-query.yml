@@ -101,7 +101,7 @@ jobs:
           started = time.time()
           try:
               with psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=15, application_name="github-actions-readonly-inspector") as conn:
-                  conn.execute("BEGIN READ ONLY")
+                  conn.read_only = True  # Set before the first SQL command; all statements run in a read-only transaction.
                   conn.execute("SET LOCAL statement_timeout = '20s'")
                   conn.execute("SET LOCAL lock_timeout = '5s'")
                   with conn.cursor() as cur:

@@ -6,13 +6,13 @@ import requests
 from flask import request
 
 from app.intents.base_handler import BaseIntentHandler
-from app.services.tool_router import ORDER_SERVICE_URL, PRODUCT_REQUEST_TIMEOUT
+from app.services.tool_router import CART_SERVICE_URL, ORDER_SERVICE_URL, PRODUCT_REQUEST_TIMEOUT
 
 
-def _endpoint(path):
-    if not ORDER_SERVICE_URL:
+def _endpoint(configured_url, path):
+    if not configured_url:
         return None
-    parsed = urlsplit(ORDER_SERVICE_URL.strip())
+    parsed = urlsplit(configured_url.strip())
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         return None
     return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
@@ -29,8 +29,8 @@ class CheckoutHandler(BaseIntentHandler):
         if not token:
             return "Your login session could not be verified. Please log in again."
 
-        cart_url = _endpoint("/api/cart/")
-        checkout_url = _endpoint("/api/checkout/")
+        cart_url = _endpoint(CART_SERVICE_URL or ORDER_SERVICE_URL, "/api/cart/")
+        checkout_url = _endpoint(ORDER_SERVICE_URL, "/api/checkout/")
         if not cart_url or not checkout_url:
             return "Order service is not configured. Please check ORDER_SERVICE_URL."
 
@@ -143,7 +143,15 @@ class CheckoutHandler(BaseIntentHandler):
                 "Stock is deducted for the confirmed items."
             )
         except requests.Timeout:
-            return "Checkout service took too long to respond. Please try again."
+            checkout_id = re.search(r"\\bcheckout_id\\s*:\\s*([0-9a-f-]{36})\\b", message or "", re.I)
+            if checkout_id:
+                return (
+                    "The checkout result is unverified because the request timed out. "
+                    "Please check your order history before doing anything else. If no matching order appears, "
+                    "retry the exact same CONFIRM CHECKOUT message with the same checkout_id, contact and address. "
+                    "Do not generate a new checkout reference."
+                )
+            return "Cart or checkout service took too long to respond. No order confirmation was received."
         except requests.RequestException:
             return "A commerce service is temporarily unavailable. No confirmation of an order was received."
         except (ValueError, TypeError):

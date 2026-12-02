@@ -519,7 +519,7 @@ def get_chat_product_cards(response_text):
     def requested_names(section):
         names = []
         for line in section.splitlines():
-            match = re.match(r"^\\s*-\\s*(.*?)\\s*\\|\\s*Price:", line)
+            match = re.match(r"^\s*-\s*(.*?)\s*\|\s*Price:", line)
             if match:
                 names.append(match.group(1).strip())
         return names

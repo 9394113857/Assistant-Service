@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Common Ecommerce Microservices — 3D Architecture</title>
+<style>
+:root{color-scheme:dark;--bg:#08111f;--panel:#101e31;--ink:#e8f1ff;--muted:#a8bad2;--line:#5f7da7;--accent:#7dd3fc}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% 0%,#18375a 0,#08111f 58%);color:var(--ink);font:15px/1.5 system-ui,Segoe UI,sans-serif}
+header{padding:26px 5vw 10px}h1{font-size:clamp(1.5rem,3vw,2.5rem);margin:0 0 6px}header p{color:var(--muted);max-width:900px;margin:0}
+main{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:18px;padding:18px 3vw 34px}
+.stage{min-height:690px;position:relative;overflow:hidden;border:1px solid #29435f;border-radius:22px;background:linear-gradient(145deg,#0c1b2d,#0a1423);perspective:1100px;touch-action:pan-y}
+.hint{position:absolute;z-index:3;left:16px;top:12px;color:#b8cbe3;font-size:12px}
+.world{position:absolute;inset:65px 4% 35px;transform-style:preserve-3d;transition:transform .12s ease-out}
+.node{position:absolute;width:190px;min-height:104px;padding:13px;border:1px solid #5d7fa5;border-radius:15px;background:linear-gradient(145deg,#193450ee,#102238ee);box-shadow:0 18px 35px #0008, inset 0 1px #ffffff22;cursor:pointer;text-align:left;color:var(--ink);transform-style:preserve-3d;animation:float 5s ease-in-out infinite;backdrop-filter:blur(8px)}
+.node:hover,.node:focus{outline:2px solid var(--accent);box-shadow:0 22px 45px #000a,0 0 22px #38bdf855}
+.node b{display:block;font-size:15px;margin-bottom:5px}.node small{display:block;color:#c1d2e8;font-size:12px}
+.node .tag{display:inline-block;margin-top:8px;padding:2px 7px;border-radius:20px;background:#234b6b;color:#bdeaff;font-size:10px}
+@keyframes float{0%,100%{translate:0 0}50%{translate:0 -9px}}
+/* Position each service as a floating layer in the shared system map. */
+.n-front{left:3%;top:38%;transform:translateZ(90px);animation-delay:-.3s}
+.n-auth{left:28%;top:8%;transform:translateZ(35px);animation-delay:-1.2s}
+.n-assistant{left:37%;top:39%;transform:translateZ(150px);animation-delay:-2s}
+.n-product{right:5%;top:8%;transform:translateZ(65px);animation-delay:-.8s}
+.n-cart{right:5%;top:40%;transform:translateZ(115px);animation-delay:-1.7s}
+.n-db{left:28%;bottom:5%;transform:translateZ(-35px);animation-delay:-2.5s}
+.n-events{left:4%;bottom:5%;transform:translateZ(15px);animation-delay:-1s}
+.n-ml{right:28%;bottom:5%;transform:translateZ(55px);animation-delay:-3s}
+.n-delivery{right:2%;bottom:5%;transform:translateZ(-15px);animation-delay:-2.2s}
+.links{position:absolute;inset:0;width:100%;height:100%;opacity:.7;pointer-events:none}
+.links path{fill:none;stroke:#72b9e8;stroke-width:2;stroke-dasharray:7 7;animation:dash 18s linear infinite}
+@keyframes dash{to{stroke-dashoffset:-280}}
+aside{border:1px solid #29435f;border-radius:20px;background:#0d1a2b;padding:18px;align-self:start;position:sticky;top:12px}
+aside h2{margin:0 0 8px;font-size:18px}aside p{color:var(--muted);white-space:pre-line}aside .note{font-size:12px;border-top:1px solid #29435f;padding-top:12px;color:#a8bad2}
+.legend{display:flex;gap:8px;flex-wrap:wrap;padding:0 3vw 20px;color:var(--muted);font-size:12px}.legend span{border:1px solid #35516f;border-radius:20px;padding:4px 9px}
+@media(max-width:900px){main{grid-template-columns:1fr}.stage{min-height:850px}.world{inset:60px 2% 25px}.node{width:155px}.n-front{left:1%;top:37%}.n-auth{left:34%;top:5%}.n-assistant{left:33%;top:35%}.n-product{right:1%;top:5%}.n-cart{right:1%;top:37%}.n-db{left:33%;bottom:4%}.n-events{left:1%;bottom:4%}.n-ml{right:32%;bottom:4%}.n-delivery{right:1%;bottom:4%}aside{position:static}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+<h1>Shared Ecommerce Platform — 3D Architecture</h1>
+<p>One common map for Auth, Product, Cart/Order and Assistant-Service. Select any floating service card to read its responsibility and how requests move through the system. Drag the canvas to rotate the view.</p>
+</header>
+<main>
+<section class="stage" id="stage" aria-label="Interactive 3D architecture diagram">
+<div class="hint">DRAG TO ROTATE · SELECT A NODE TO EXPLORE</div>
+<div class="world" id="world">
+<svg class="links" viewBox="0 0 1000 700" preserveAspectRatio="none" aria-hidden="true">
+<path d="M120 330 C230 300 270 170 390 150 S650 130 790 150"/>
+<path d="M120 330 C260 340 330 330 475 340 S700 350 850 340"/>
+<path d="M475 340 C430 470 370 550 280 600"/>
+<path d="M475 340 C560 460 650 550 750 600"/>
+<path d="M120 330 C130 480 180 550 280 600"/>
+<path d="M850 340 C850 470 810 550 750 600"/>
+<path d="M475 340 C510 250 540 180 650 150"/>
+</svg>
+<button class="node n-front" data-node="frontend"><b>Angular Ecommerce</b><small>Customer UI · chatbot · cart · checkout</small><span class="tag">ENTRY POINT</span></button>
+<button class="node n-auth" data-node="auth"><b>Auth Service</b><small>Login · JWT · roles · identity</small><span class="tag">TRUST BOUNDARY</span></button>
+<button class="node n-assistant" data-node="assistant"><b>Assistant-Service</b><small>Intent · conversation · orchestration</small><span class="tag">CHATBOT BRAIN</span></button>
+<button class="node n-product" data-node="product"><b>Product Service</b><small>Catalogue · details · variants · stock</small><span class="tag">PRODUCT DOMAIN</span></button>
+<button class="node n-cart" data-node="cart"><b>Cart / Order Service</b><small>Cart · checkout · order lifecycle</small><span class="tag">TRANSACTION DOMAIN</span></button>
+<button class="node n-db" data-node="databases"><b>PostgreSQL / Supabase</b><small>Separate service-owned databases and tables</small><span class="tag">PERSISTENCE</span></button>
+<button class="node n-events" data-node="events"><b>ML Events</b><small>Views · searches · cart/order signals</small><span class="tag">BEHAVIOUR SIGNALS</span></button>
+<button class="node n-ml" data-node="pipeline"><b>Assistant ML Pipeline</b><small>Read reviewed data · train · validate · PR</small><span class="tag">OFFLINE LEARNING</span></button>
+<button class="node n-delivery" data-node="delivery"><b>CI / Docker / Render</b><small>Checks · image · release · deploy · health</small><span class="tag">DELIVERY</span></button>
+</div>
+</section>
+<aside aria-live="polite">
+<h2 id="detail-title">How to read this map</h2>
+<p id="detail-text">Start with Angular. Authentication establishes who the customer is. The Assistant interprets a chat request and coordinates the domain services. Product and Cart/Order own their business rules and data. Events and the ML pipeline learn offline; CI/CD ships reviewed code and model artifacts.</p>
+<div class="note" id="detail-note">Select a card for its detailed role. This is a logical architecture view: each backend remains an independently deployed service with its own API and database boundary.</div>
+</aside>
+</main>
+<div class="legend"><span>Solid responsibility: service owns its domain</span><span>Dashed paths: request, event or delivery relationship</span><span>ML training is offline; live inference happens in Assistant-Service</span></div>
+<script>
+const explanations={
+frontend:["Angular Ecommerce","The browser UI is the customer's entry point. It renders product pages, login, chatbot messages, cart and checkout screens, then calls backend APIs. It should not connect directly to private service databases."],
+auth:["Auth Service","Owns registration, login, password verification, JWT issuance and role claims. Other services validate the token and enforce authorization; a guest can browse public catalogue data but protected cart/order actions require an authenticated user."],
+assistant:["Assistant-Service","Receives chat messages, identifies intent using rules and/or the loaded ML artifact, asks for missing details, and calls the correct backend API. It coordinates; it does not become the source of truth for product stock, cart totals or order records."],
+product:["Product Service","Owns product catalogue, product details, variants and stock. It is the authoritative source for availability and stock changes. Cart/order workflows call its API rather than editing its database directly."],
+cart:["Cart / Order Service","Owns cart items, checkout validation, order creation, order details and cancellation lifecycle. It coordinates stock reservation/restoration with Product Service and protects important operations against duplicate retries."],
+databases:["PostgreSQL / Supabase","Each microservice owns its database schema/tables and accesses them through its own ORM/repository layer. Other services use APIs, not cross-service table writes. Alembic migrations change schema deliberately; a code deploy does not automatically mean a database migration ran."],
+events:["ML Events","Captures useful interaction signals such as product views, searches, cart actions and order outcomes. Events are data for analytics and future personalization; collection should be minimized, secured and governed by consent/preferences where applicable."],
+pipeline:["Assistant ML Pipeline","Runs separately from live chat. It reads approved/reviewed training rows in read-only mode, prepares data, trains and evaluates a model, then opens a PR with the artifact/update. CI and human review gate promotion. It does not retrain on every message or write to production business tables."],
+delivery:["CI / Docker / Render","A feature branch is checked by CI and reviewed in a PR. After merge, a release/tag workflow builds and pushes an image; CD triggers the configured Render deployment and verifies health/version. Database migrations remain a separately reviewed operation."]
+};
+document.querySelectorAll(".node").forEach(button=>button.addEventListener("click",()=>{
+ const item=explanations[button.dataset.node];document.getElementById("detail-title").textContent=item[0];document.getElementById("detail-text").textContent=item[1];
+ document.getElementById("detail-note").textContent="Flow note: services communicate through versioned APIs/events. Keep ownership boundaries clear and verify each hop with logs, health checks and regression tests.";
+}));
+const stage=document.getElementById("stage"),world=document.getElementById("world");let down=false,x=0,y=0,rx=-8,ry=0;
+stage.addEventListener("pointerdown",e=>{if(e.target.closest(".node"))return;down=true;x=e.clientX;y=e.clientY;stage.setPointerCapture(e.pointerId)});
+stage.addEventListener("pointermove",e=>{if(!down)return;ry+=(e.clientX-x)*.35;rx-=(e.clientY-y)*.25;rx=Math.max(-28,Math.min(28,rx));x=e.clientX;y=e.clientY;world.style.transform="rotateX("+rx+"deg) rotateY("+ry+"deg)"});
+stage.addEventListener("pointerup",()=>down=false);stage.addEventListener("pointercancel",()=>down=false);
+</script>
+</body>
+</html>

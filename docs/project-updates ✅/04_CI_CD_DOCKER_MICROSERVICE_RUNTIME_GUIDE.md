@@ -1,3 +1,6 @@
+
+
+> **Shared architecture map:** [Open the common interactive 3D diagram](./06_COMMON_3D_ARCHITECTURE_DIAGRAM.html) · [Read the flow and service explanations](./06_COMMON_3D_ARCHITECTURE_DIAGRAM.md)
 # 🚀 CI/CD, Docker & Microservice Runtime Guide
 
 ## Our service architecture

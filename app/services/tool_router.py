@@ -553,7 +553,10 @@ def get_chat_product_cards(response_text):
             if not product or product.get("id") is None:
                 continue
             variants = []
-            for variant in product.get("variants", []):
+            catalogue_variants = product.get("variants")
+            if not isinstance(catalogue_variants, list):
+                catalogue_variants = []
+            for variant in catalogue_variants:
                 if not isinstance(variant, dict):
                     continue
                 if variant.get("variant_id") is None or not variant.get("color"):

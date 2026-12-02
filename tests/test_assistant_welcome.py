@@ -42,9 +42,11 @@ class AssistantWelcomeTests(unittest.TestCase):
             {"name": "Mouse", "quantity": 1},
         ]
         get_request.side_effect = [profile, cart]
-        headers = self.auth_headers()
 
-        response = self.client.get("/api/v1/assistant/welcome", headers=headers)
+        response = self.client.get(
+            "/api/v1/assistant/welcome",
+            headers=self.auth_headers(),
+        )
 
         self.assertEqual(response.status_code, 200)
         payload = response.get_json()
@@ -58,6 +60,31 @@ class AssistantWelcomeTests(unittest.TestCase):
             ["Discover", "My shopping", "My orders"],
         )
         self.assertEqual(get_request.call_count, 2)
+
+    @patch("app.routes.assistant_routes._cart_endpoint", return_value="https://cart.example/api/cart/")
+    @patch("app.routes.assistant_routes.requests.get")
+    def test_authenticated_user_with_empty_cart_gets_neutral_welcome(self, get_request, _cart_url):
+        profile = Mock(status_code=200)
+        profile.json.return_value = {
+            "user_id": "123",
+            "role": "user",
+            "email": "maya@example.com",
+            "display_name": "Maya",
+        }
+        cart = Mock(status_code=200)
+        cart.json.return_value = []
+        get_request.side_effect = [profile, cart]
+
+        response = self.client.get(
+            "/api/v1/assistant/welcome",
+            headers=self.auth_headers(),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertEqual(payload["cart_status"], "empty")
+        self.assertIn("Your cart is empty", payload["greeting"])
+        self.assertTrue(payload["authenticated"])
 
     @patch("app.routes.assistant_routes.requests.get")
     def test_revoked_or_unavailable_auth_profile_falls_back_to_guest(self, get_request):

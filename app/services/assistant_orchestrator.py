@@ -6,6 +6,7 @@ from app.models.assistant_training_log import AssistantTrainingLog
 from app.services.intent_service import detect_intent
 from app.services.intent_registry import get_intent_handler
 from app.services.followup_resolver import resolve_followup
+from app.services.tool_router import get_chat_product_cards
 
 CONFIDENCE_THRESHOLD = 0.60
 
@@ -102,9 +103,13 @@ def process_user_message(user_id, message):
     ))
     db.session.commit()
 
+    products, related_products = get_chat_product_cards(assistant_reply)
+
     return {
         "response": assistant_reply,
         "intent": intent,
         "confidence": confidence_score,
         "model_version": model_version,
+        "products": products,
+        "related_products": related_products,
     }

@@ -70,7 +70,7 @@ class ProductFilteringTests(unittest.TestCase):
     def test_explicit_product_name_is_not_broadened_to_entire_category(self):
         response = tool_router.handle_product_request("Show details of Gaming Laptop Pro")
         self.assertIn("Gaming Laptop Pro", response)
-        self.assertNotIn("\\n- Laptop |", response)
+        self.assertNotIn("\n- Laptop |", response)
 
     def test_cheapest_product_sorts_lowest_price_first(self):
         response = tool_router.handle_product_request("What is your cheapest product?")
@@ -177,6 +177,35 @@ class ProductFilteringTests(unittest.TestCase):
     def test_short_budget_suffix_is_parsed(self):
         self.assertEqual(tool_router._extract_price_limit("under 20k"), 20000)
         self.assertEqual(tool_router._extract_price_limit("below ₹1 lakh"), 100000)
+
+
+    def test_chat_product_cards_include_catalogue_ids_and_variant_stock(self):
+        self.products[0]["variants"] = [
+            {"variant_id": 701, "color": "Silver", "stock": 5},
+            {"variant_id": 702, "color": "Black", "stock": 0},
+        ]
+        response = (
+            "Here are the matching products:\n"
+            "- Gaming Laptop Pro | Price: ₹75,000 | Category: Electronics\n"
+            "__RELATED_PRODUCTS__\n"
+            "- Wireless Mouse | Price: ₹899 | Category: Computer Accessories"
+        )
+
+        products, related = tool_router.get_chat_product_cards(response)
+
+        self.assertEqual(products[0]["product_id"], 1)
+        self.assertEqual(products[0]["variants"][0], {
+            "variant_id": 701, "color": "Silver", "stock": 5
+        })
+        self.assertEqual(products[0]["variants"][1]["stock"], 0)
+        self.assertEqual(related[0]["product_id"], 7)
+
+    def test_chat_product_cards_skip_catalogue_items_without_ids(self):
+        self.products[0].pop("id")
+        response = "- Gaming Laptop Pro | Price: ₹75,000"
+        products, related = tool_router.get_chat_product_cards(response)
+        self.assertEqual(products, [])
+        self.assertEqual(related, [])
 
 
 if __name__ == "__main__":

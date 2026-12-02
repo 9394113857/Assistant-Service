@@ -509,6 +509,75 @@ def handle_product_request(message=""):
         return "Product service returned invalid product data."
 
 
+
+def get_chat_product_cards(response_text):
+    """Attach trusted catalogue IDs and variant choices to text-rendered product results."""
+    if not isinstance(response_text, str) or not PRODUCT_SERVICE_URL:
+        return [], []
+
+    sections = response_text.split("__RELATED_PRODUCTS__", 1)
+    def requested_names(section):
+        names = []
+        for line in section.splitlines():
+            match = re.match(r"^\s*-\s*(.*?)\s*\|\s*Price:", line)
+            if match:
+                names.append(match.group(1).strip())
+        return names
+
+    main_names = requested_names(sections[0])
+    related_names = requested_names(sections[1]) if len(sections) > 1 else []
+    if not main_names and not related_names:
+        return [], []
+
+    try:
+        catalogue_response = requests.get(
+            PRODUCT_SERVICE_URL, timeout=PRODUCT_REQUEST_TIMEOUT
+        )
+        catalogue_response.raise_for_status()
+        catalogue = catalogue_response.json()
+        if not isinstance(catalogue, list):
+            return [], []
+    except (requests.RequestException, ValueError, TypeError):
+        return [], []
+
+    by_name = {
+        str(item.get("name", "")).strip().casefold(): item
+        for item in catalogue
+        if isinstance(item, dict) and item.get("name")
+    }
+
+    def serialize(names):
+        cards = []
+        for name in names:
+            product = by_name.get(name.casefold())
+            if not product or product.get("id") is None:
+                continue
+            variants = []
+            catalogue_variants = product.get("variants")
+            if not isinstance(catalogue_variants, list):
+                catalogue_variants = []
+            for variant in catalogue_variants:
+                if not isinstance(variant, dict):
+                    continue
+                if variant.get("variant_id") is None or not variant.get("color"):
+                    continue
+                variants.append({
+                    "variant_id": variant["variant_id"],
+                    "color": str(variant["color"]),
+                    "stock": variant.get("stock"),
+                })
+            cards.append({
+                "product_id": product["id"],
+                "name": str(product.get("name", name)),
+                "price": product.get("price"),
+                "category": product.get("category"),
+                "variants": variants,
+            })
+        return cards
+
+    return serialize(main_names), serialize(related_names)
+
+
 def _get_order_list_url():
     """Build the current Cart & Order list endpoint from its configured service URL."""
     from urllib.parse import urlsplit, urlunsplit

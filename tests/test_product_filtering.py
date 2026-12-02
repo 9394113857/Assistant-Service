@@ -70,7 +70,7 @@ class ProductFilteringTests(unittest.TestCase):
     def test_explicit_product_name_is_not_broadened_to_entire_category(self):
         response = tool_router.handle_product_request("Show details of Gaming Laptop Pro")
         self.assertIn("Gaming Laptop Pro", response)
-        self.assertNotIn("\\n- Laptop |", response)
+        self.assertNotIn("\n- Laptop |", response)
 
     def test_cheapest_product_sorts_lowest_price_first(self):
         response = tool_router.handle_product_request("What is your cheapest product?")
@@ -185,9 +185,9 @@ class ProductFilteringTests(unittest.TestCase):
             {"variant_id": 702, "color": "Black", "stock": 0},
         ]
         response = (
-            "Here are the matching products:\\n"
-            "- Gaming Laptop Pro | Price: ₹75,000 | Category: Electronics\\n"
-            "__RELATED_PRODUCTS__\\n"
+            "Here are the matching products:\n"
+            "- Gaming Laptop Pro | Price: ₹75,000 | Category: Electronics\n"
+            "__RELATED_PRODUCTS__\n"
             "- Wireless Mouse | Price: ₹899 | Category: Computer Accessories"
         )
 

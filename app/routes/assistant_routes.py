@@ -6,7 +6,13 @@ from datetime import datetime
 from functools import wraps
 
 from flask import Blueprint, request, jsonify
-from flask_jwt_extended import jwt_required, get_jwt, get_jwt_identity
+from flask_jwt_extended import (
+    jwt_required,
+    get_jwt,
+    get_jwt_identity,
+    verify_jwt_in_request,
+)
+from flask_jwt_extended.exceptions import JWTExtendedException
 
 from app.extensions import db
 from app.models.assistant_training_log import AssistantTrainingLog
@@ -79,10 +85,16 @@ def _cart_service_url():
 
 
 @assistant_bp.get("/welcome")
-@jwt_required(optional=True)
 def welcome():
     """Return a guest or authenticated welcome after validating the token with Auth Service."""
     token = request.headers.get("Authorization")
+    try:
+        # Optional mode permits a missing token, but invalid/expired tokens raise.
+        # Handle those here so stale sessions receive the public guest welcome.
+        verify_jwt_in_request(optional=True)
+    except JWTExtendedException:
+        return jsonify(_guest_welcome(session_expired=True)), 200
+
     token_identity = get_jwt_identity()
     if token_identity is None or not token:
         return jsonify(_guest_welcome()), 200

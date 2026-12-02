@@ -1,3 +1,7 @@
+import os
+from urllib.parse import urlsplit, urlunsplit
+
+import requests
 from datetime import datetime
 from functools import wraps
 
@@ -8,8 +12,171 @@ from app.extensions import db
 from app.models.assistant_training_log import AssistantTrainingLog
 from app.services.assistant_orchestrator import process_user_message
 from app.services.ml_intent_scope import SUPPORTED_REVIEW_INTENTS
+from app.intents.cart_handler import _cart_endpoint
+from app.services.tool_router import PRODUCT_REQUEST_TIMEOUT
 
 assistant_bp = Blueprint("assistant", __name__)
+
+AUTH_SERVICE_URL = os.getenv(
+    "AUTH_SERVICE_URL",
+    "https://backend-auth-service-ks6f.onrender.com",
+).rstrip("/")
+
+
+def _welcome_suggestions(authenticated=False):
+    groups = [{
+        "title": "Discover",
+        "actions": [
+            {"label": "Browse all products", "message": "Show me all products"},
+            {"label": "Explore categories", "message": "Show me product categories"},
+            {"label": "Explore laptops", "message": "Show me laptops"},
+            {"label": "Find affordable products", "message": "Find affordable products"},
+            {"label": "Get recommendations", "message": "Recommend products for me"},
+        ],
+    }]
+    if authenticated:
+        groups.extend([
+            {
+                "title": "My shopping",
+                "actions": [
+                    {"label": "View my cart", "message": "Show my cart"},
+                    {"label": "Add a product", "message": "Help me add a product to my cart"},
+                    {"label": "Checkout", "message": "Proceed to checkout"},
+                ],
+            },
+            {
+                "title": "My orders",
+                "actions": [
+                    {"label": "Show my orders", "message": "Show my orders"},
+                    {"label": "Track an order", "message": "Track my order"},
+                    {"label": "Cancel an order", "message": "Cancel my order"},
+                ],
+            },
+        ])
+    return groups
+
+
+def _guest_welcome(session_expired=False):
+    return {
+        "authenticated": False,
+        "session_expired": session_expired,
+        "display_name": None,
+        "greeting": (
+            "Hello! 👋 Welcome to our store. I can help you discover products, "
+            "explore categories, and find options that fit your budget. "
+            "Choose anything below whenever you're ready."
+        ),
+        "cart_status": "not_checked",
+        "cart_item_count": 0,
+        "cart_quantity": 0,
+        "suggestions": _welcome_suggestions(False),
+    }
+
+
+def _cart_service_url():
+    configured_url = _cart_endpoint()
+    return configured_url
+
+
+@assistant_bp.get("/welcome")
+@jwt_required(optional=True)
+def welcome():
+    """Return a guest or authenticated welcome after validating the token with Auth Service."""
+    token = request.headers.get("Authorization")
+    token_identity = get_jwt_identity()
+    if token_identity is None or not token:
+        return jsonify(_guest_welcome()), 200
+
+    # Ask Auth Service to validate the account/session and return its stored email.
+    # This also respects the Auth Service token blocklist after logout.
+    try:
+        profile_response = requests.get(
+            f"{AUTH_SERVICE_URL}/api/v1/auth/profile",
+            headers={"Authorization": token},
+            timeout=PRODUCT_REQUEST_TIMEOUT,
+        )
+    except requests.RequestException:
+        return jsonify(_guest_welcome(session_expired=True)), 200
+
+    if profile_response.status_code != 200:
+        return jsonify(_guest_welcome(session_expired=True)), 200
+
+    try:
+        profile = profile_response.json()
+    except ValueError:
+        return jsonify(_guest_welcome(session_expired=True)), 200
+
+    if not isinstance(profile, dict):
+        return jsonify(_guest_welcome(session_expired=True)), 200
+
+    role = str(profile.get("role") or "user").lower()
+    if role != "user":
+        display_name = profile.get("display_name") or "there"
+        return jsonify({
+            "authenticated": True,
+            "session_expired": False,
+            "display_name": display_name,
+            "greeting": (
+                f"Hey {display_name}! 👋 Welcome back. I can help you browse "
+                "the product catalogue whenever you're ready."
+            ),
+            "cart_status": "not_applicable",
+            "cart_item_count": 0,
+            "cart_quantity": 0,
+            "suggestions": _welcome_suggestions(False),
+        }), 200
+
+    display_name = str(profile.get("display_name") or "").strip() or "there"
+    cart_status = "unavailable"
+    cart_item_count = 0
+    cart_quantity = 0
+
+    cart_url = _cart_service_url()
+    if cart_url:
+        try:
+            cart_response = requests.get(
+                cart_url,
+                headers={"Authorization": token},
+                timeout=PRODUCT_REQUEST_TIMEOUT,
+            )
+            if cart_response.status_code == 200:
+                items = cart_response.json()
+                if isinstance(items, list):
+                    cart_item_count = len(items)
+                    for item in items:
+                        if isinstance(item, dict):
+                            try:
+                                cart_quantity += max(int(item.get("quantity", 0)), 0)
+                            except (TypeError, ValueError):
+                                continue
+                    cart_status = "has_items" if cart_item_count else "empty"
+        except (requests.RequestException, ValueError, TypeError):
+            # Cart lookup is optional for the welcome; do not block the chat.
+            pass
+
+    if cart_status == "has_items":
+        cart_line = (
+            f" I noticed {cart_quantity} item(s) across {cart_item_count} "
+            "product line(s) in your cart. You can view it or keep shopping."
+        )
+    elif cart_status == "empty":
+        cart_line = " Your cart is empty right now, so feel free to explore products."
+    else:
+        cart_line = ""
+
+    return jsonify({
+        "authenticated": True,
+        "session_expired": False,
+        "display_name": display_name,
+        "greeting": (
+            f"Hey {display_name}! 👋 Welcome back. I'm ready to help you shop."
+            f"{cart_line}"
+        ),
+        "cart_status": cart_status,
+        "cart_item_count": cart_item_count,
+        "cart_quantity": cart_quantity,
+        "suggestions": _welcome_suggestions(True),
+    }), 200
 
 
 def admin_required(view):

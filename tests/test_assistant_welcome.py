@@ -1,4 +1,5 @@
 import unittest
+from datetime import timedelta
 from unittest.mock import Mock, patch
 
 from app import create_app
@@ -85,6 +86,25 @@ class AssistantWelcomeTests(unittest.TestCase):
         self.assertEqual(payload["cart_status"], "empty")
         self.assertIn("Your cart is empty", payload["greeting"])
         self.assertTrue(payload["authenticated"])
+
+    def test_expired_access_token_gets_guest_welcome_fallback(self):
+        with self.app.app_context():
+            token = create_access_token(
+                identity="123",
+                expires_delta=timedelta(seconds=-1),
+            )
+
+        response = self.client.get(
+            "/api/v1/assistant/welcome",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertFalse(payload["authenticated"])
+        self.assertTrue(payload["session_expired"])
+        self.assertEqual(payload["cart_status"], "not_checked")
+        self.assertEqual([group["title"] for group in payload["suggestions"]], ["Discover"])
 
     @patch("app.routes.assistant_routes.requests.get")
     def test_revoked_or_unavailable_auth_profile_falls_back_to_guest(self, get_request):

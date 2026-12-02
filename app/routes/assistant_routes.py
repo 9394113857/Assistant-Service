@@ -2,6 +2,7 @@ import os
 from urllib.parse import urlsplit, urlunsplit
 
 import requests
+from jwt.exceptions import ExpiredSignatureError
 from datetime import datetime
 from functools import wraps
 
@@ -92,7 +93,7 @@ def welcome():
         # Optional mode permits a missing token, but invalid/expired tokens raise.
         # Handle those here so stale sessions receive the public guest welcome.
         verify_jwt_in_request(optional=True)
-    except JWTExtendedException:
+    except (JWTExtendedException, ExpiredSignatureError):
         return jsonify(_guest_welcome(session_expired=True)), 200
 
     token_identity = get_jwt_identity()

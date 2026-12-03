@@ -227,6 +227,27 @@ def chat():
         except (TypeError, ValueError):
             return jsonify({"error": "Invalid authenticated user identity"}), 401
 
+        # A locally valid JWT may already have been revoked by Auth Service.
+        # Check the authoritative profile endpoint before allowing user-scoped
+        # chat actions such as cart and order access.
+        try:
+            profile_response = requests.get(
+                f"{AUTH_SERVICE_URL}/api/v1/auth/profile",
+                headers={"Authorization": request.headers.get("Authorization", "")},
+                timeout=PRODUCT_REQUEST_TIMEOUT,
+            )
+        except requests.RequestException:
+            return jsonify({
+                "error": "Authentication service is temporarily unavailable",
+                "code": "AUTH_SERVICE_UNAVAILABLE",
+            }), 503
+
+        if profile_response.status_code != 200:
+            return jsonify({
+                "error": "Your session has expired. Please log in again.",
+                "code": "SESSION_EXPIRED",
+            }), 401
+
     result = process_user_message(user_id, message)
     return jsonify(result)
 

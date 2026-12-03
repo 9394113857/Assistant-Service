@@ -1,5 +1,7 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+import requests
 
 from app import create_app
 from flask_jwt_extended import create_access_token
@@ -32,14 +34,18 @@ class AssistantChatIdentityTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         process_message.assert_called_once_with(None, "Hello")
 
+    @patch("app.routes.assistant_routes.requests.get")
     @patch("app.routes.assistant_routes.process_user_message")
-    def test_authenticated_request_uses_jwt_identity_not_body_user_id(self, process_message):
+    def test_authenticated_request_uses_jwt_identity_not_body_user_id(
+        self, process_message, auth_profile
+    ):
         process_message.return_value = {
             "response": "Your orders",
             "intent": "show_orders",
             "confidence": 0.92,
             "model_version": "rule_v4",
         }
+        auth_profile.return_value = Mock(status_code=200)
 
         response = self.client.post(
             "/api/v1/assistant/chat",
@@ -49,6 +55,41 @@ class AssistantChatIdentityTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         process_message.assert_called_once_with(123, "Show my orders")
+
+
+    @patch("app.routes.assistant_routes.requests.get")
+    @patch("app.routes.assistant_routes.process_user_message")
+    def test_revoked_session_is_rejected_before_chat_processing(
+        self, process_message, auth_profile
+    ):
+        auth_profile.return_value = Mock(status_code=401)
+
+        response = self.client.post(
+            "/api/v1/assistant/chat",
+            json={"message": "Show my orders"},
+            headers=self.headers("123"),
+        )
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.get_json()["code"], "SESSION_EXPIRED")
+        process_message.assert_not_called()
+
+    @patch("app.routes.assistant_routes.requests.get")
+    @patch("app.routes.assistant_routes.process_user_message")
+    def test_auth_service_outage_fails_closed(
+        self, process_message, auth_profile
+    ):
+        auth_profile.side_effect = requests.RequestException("network unavailable")
+
+        response = self.client.post(
+            "/api/v1/assistant/chat",
+            json={"message": "Show my orders"},
+            headers=self.headers("123"),
+        )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.get_json()["code"], "AUTH_SERVICE_UNAVAILABLE")
+        process_message.assert_not_called()
 
     def test_authenticated_request_rejects_non_numeric_jwt_identity(self):
         response = self.client.post(

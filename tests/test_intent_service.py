@@ -54,6 +54,19 @@ class IntentServiceTests(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertEqual(detect_intent(message)[0], expected)
 
+    def test_cart_mutation_phrases_take_precedence_over_view_cart(self):
+        cases = {
+            "Increase Gaming Laptop Pro quantity to 3 in my cart": "update_cart_quantity",
+            "decrease quantity by 1 in my basket": "update_cart_quantity",
+            "set my cart quantity to 2": "update_cart_quantity",
+            "remove Gaming Laptop Pro from my cart": "remove_from_cart",
+            "delete an item from my basket": "remove_from_cart",
+            "show my cart": "view_cart",
+        }
+        for message, expected in cases.items():
+            with self.subTest(message=message):
+                self.assertEqual(detect_intent(message)[0], expected)
+
     def test_product_price_ranking_and_budget_intents_are_recognized(self):
         cases = {
             "What is your costliest product?": "costliest_product",

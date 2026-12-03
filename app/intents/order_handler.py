@@ -147,19 +147,51 @@ class OrderHandler(BaseIntentHandler):
                 orders = payload.get("orders") if isinstance(payload, dict) else None
                 if not isinstance(orders, list):
                     return "Order service returned an unexpected response."
-                selected = next((o for o in orders if o.get("status") == "placed"), None)
-                if not selected:
+                eligible = [
+                    item for item in orders
+                    if isinstance(item, dict) and str(item.get("status", "")).lower() == "placed"
+                    and item.get("order_id") is not None
+                ]
+                if not eligible:
                     return "I couldn't find an eligible placed order to cancel in your recent orders."
-                order_id = selected.get("order_id")
+                lines = [
+                    "Choose the placed order you want to cancel:",
+                    "[CANCEL_ORDER_OPTIONS]",
+                ]
+                for item in eligible[:10]:
+                    order_number = item.get("order_id")
+                    total = float(item.get("total_price") or 0)
+                    item_names = [
+                        str(order_item.get("product_name") or order_item.get("name") or "Item")
+                        for order_item in (item.get("items") or [])
+                        if isinstance(order_item, dict)
+                    ]
+                    summary = ", ".join(item_names[:3])
+                    suffix = f" | Items: {summary}" if summary else ""
+                    lines.append(
+                        f"Order #{order_number} | Total: ₹{total:,.2f}{suffix}"
+                    )
+                lines.append("[/CANCEL_ORDER_OPTIONS]")
+                return "\n".join(lines)
 
             order_id = selected.get("order_id", order_id if explicit else None)
             if not order_id:
                 return "Order service returned an invalid order record."
-            if selected.get("status") != "placed":
+            if str(selected.get("status", "")).lower() != "placed":
                 return f"Order #{order_id} cannot be cancelled because its status is {selected.get('status')}."
+            total = float(selected.get("total_price") or 0)
+            items = selected.get("items") if isinstance(selected.get("items"), list) else []
+            item_lines = [
+                f"- {item.get('product_name') or item.get('name') or 'Item'} × {item.get('quantity', 1)}"
+                for item in items if isinstance(item, dict)
+            ]
+            details = "\n".join(item_lines)
             return (
-                f"Please confirm: do you want me to cancel order #{order_id}? "
-                f"Reply exactly: CONFIRM CANCEL ORDER #{order_id}. "
+                f"[CANCEL_ORDER_CONFIRM:{order_id}]"
+                f"Please review Order #{order_id} before cancelling.\n"
+                f"Total: ₹{total:,.2f}\n"
+                f"{details + chr(10) if details else ''}"
+                "Choose Confirm Cancellation only if you want to proceed. "
                 "No cancellation has been submitted yet."
             )
 

@@ -52,12 +52,149 @@ class CartHandler(BaseIntentHandler):
         headers = {"Authorization": token}
         text = (message or "").lower()
 
-        if re.search(r"\b(cart|basket)\b", text) and not re.search(
-            r"\b(add|put|place|include)\b", text
-        ):
+        if re.search(r"\b(remove|delete|discard)\b", text):
+            return self._remove_from_cart(cart_url, headers, message)
+        if re.search(r"\b(increase|decrease|raise|lower|reduce|increment|decrement|set|change|update|make)\b", text):
+            return self._update_quantity(cart_url, headers, message)
+        if re.search(r"\b(add|put|place|include|move)\b", text):
+            return self._add_to_cart(cart_url, headers, message)
+        if re.search(r"\b(cart|basket)\b", text):
             return self._view_cart(cart_url, headers)
+        return "Would you like to add an item, change a quantity, remove an item, or view your cart?"
 
-        return self._add_to_cart(cart_url, headers, message)
+    def _get_cart_items(self, cart_url, headers):
+        response = requests.get(cart_url, headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT)
+        if response.status_code != 200:
+            return None, "Could not retrieve your cart. Please try again."
+        items = response.json()
+        if not isinstance(items, list):
+            return None, "Cart service returned an unexpected response."
+        return items, None
+
+    def _find_cart_item(self, items, message):
+        normalized = (message or "").casefold()
+        matches = [
+            item for item in items
+            if isinstance(item, dict) and item.get("name")
+            and re.search(
+                r"(?<![a-z0-9])" + re.escape(str(item["name"]).casefold()) + r"(?![a-z0-9])",
+                normalized,
+            )
+        ]
+        if not matches and len(items) == 1:
+            matches = [items[0]]
+        if not matches:
+            return None, "Which cart item do you mean? Please include its product name."
+        colors = [
+            item for item in matches
+            if item.get("color") and re.search(
+                r"(?<![a-z0-9])" + re.escape(str(item["color"]).casefold()) + r"(?![a-z0-9])",
+                normalized,
+            )
+        ]
+        if len(colors) == 1:
+            return colors[0], None
+        if len(matches) == 1:
+            return matches[0], None
+        choices = ", ".join(f"{item.get('name')} ({item.get('color')})" for item in matches)
+        return None, f"I found multiple matching cart items. Which one do you mean: {choices}?"
+
+    def _update_quantity(self, cart_url, headers, message):
+        try:
+            items, error = self._get_cart_items(cart_url, headers)
+            if error:
+                return error
+            if not items:
+                return "Your cart is empty."
+            item, error = self._find_cart_item(items, message)
+            if error:
+                return error
+
+            text = (message or "").casefold()
+            target_match = re.search(r"\b(?:to|at)\s+(\d+)\b", text)
+            delta_match = re.search(r"\bby\s+(\d+)\b", text)
+            current = int(item.get("quantity", 0))
+            if target_match:
+                quantity = int(target_match.group(1))
+            elif re.search(r"\b(increase|increment|raise)\b", text):
+                quantity = current + (int(delta_match.group(1)) if delta_match else 1)
+            elif re.search(r"\b(decrease|decrement|reduce|lower)\b", text):
+                quantity = current - (int(delta_match.group(1)) if delta_match else 1)
+            else:
+                number = re.search(r"\b(\d+)\b", text)
+                if not number:
+                    return "What quantity should I set? For example: set Gaming Laptop Pro quantity to 3."
+                quantity = int(number.group(1))
+
+            item_id = item.get("cart_item_id")
+            if not isinstance(item_id, int):
+                return "This cart item is missing its identifier. Please refresh your cart and try again."
+            if quantity <= 0:
+                response = requests.delete(
+                    f"{cart_url}{item_id}", headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT
+                )
+                if response.status_code == 200:
+                    return f"Removed {item.get('name')} ({item.get('color')}) because its quantity reached zero."
+            else:
+                response = requests.patch(
+                    f"{cart_url}{item_id}", json={"quantity": quantity},
+                    headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT
+                )
+                if response.status_code == 200:
+                    updated = response.json().get("item", {})
+                    return (
+                        f"Updated {item.get('name')} ({item.get('color')}) quantity "
+                        f"to {updated.get('quantity', quantity)}. Your website cart will show the same saved quantity."
+                    )
+            if response.status_code == 409:
+                try:
+                    detail = response.json()
+                    return (
+                        f"That quantity is above available stock. Available stock: "
+                        f"{detail.get('available_stock', 'unknown')}; already in cart: "
+                        f"{detail.get('already_in_cart', current)}."
+                    )
+                except ValueError:
+                    return "The cart could not be updated because of a stock or checkout restriction."
+            if response.status_code == 401:
+                return "Your session has expired. Please log in again."
+            if response.status_code == 404:
+                return "That cart item was not found. Please refresh your cart."
+            return "Could not update your cart quantity. Please try again."
+        except requests.Timeout:
+            return "Cart service took too long to respond. Please try again."
+        except (requests.RequestException, ValueError, TypeError):
+            return "Cart service is temporarily unavailable. Please try again later."
+
+    def _remove_from_cart(self, cart_url, headers, message):
+        try:
+            items, error = self._get_cart_items(cart_url, headers)
+            if error:
+                return error
+            if not items:
+                return "Your cart is already empty."
+            item, error = self._find_cart_item(items, message)
+            if error:
+                return error
+            item_id = item.get("cart_item_id")
+            if not isinstance(item_id, int):
+                return "This cart item is missing its identifier. Please refresh your cart and try again."
+            response = requests.delete(
+                f"{cart_url}{item_id}", headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT
+            )
+            if response.status_code == 200:
+                return f"Removed {item.get('name')} ({item.get('color')}) from your cart. Your website cart will show the same saved change."
+            if response.status_code == 401:
+                return "Your session has expired. Please log in again."
+            if response.status_code == 409:
+                return "Your cart cannot be changed while checkout is processing."
+            if response.status_code == 404:
+                return "That cart item was not found. Please refresh your cart."
+            return "Could not remove that item. Please try again."
+        except requests.Timeout:
+            return "Cart service took too long to respond. Please try again."
+        except (requests.RequestException, ValueError, TypeError):
+            return "Cart service is temporarily unavailable. Please try again later."
 
     def _view_cart(self, cart_url, headers):
         try:

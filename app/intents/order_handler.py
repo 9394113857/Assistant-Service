@@ -172,7 +172,7 @@ class OrderHandler(BaseIntentHandler):
                         f"Order #{order_number} | Total: ₹{total:,.2f}{suffix}"
                     )
                 lines.append("[/CANCEL_ORDER_OPTIONS]")
-                return "\\n".join(lines)
+                return "\n".join(lines)
 
             order_id = selected.get("order_id", order_id if explicit else None)
             if not order_id:
@@ -185,11 +185,11 @@ class OrderHandler(BaseIntentHandler):
                 f"- {item.get('product_name') or item.get('name') or 'Item'} × {item.get('quantity', 1)}"
                 for item in items if isinstance(item, dict)
             ]
-            details = "\\n".join(item_lines)
+            details = "\n".join(item_lines)
             return (
                 f"[CANCEL_ORDER_CONFIRM:{order_id}]"
-                f"Please review Order #{order_id} before cancelling.\\n"
-                f"Total: ₹{total:,.2f}\\n"
+                f"Please review Order #{order_id} before cancelling.\n"
+                f"Total: ₹{total:,.2f}\n"
                 f"{details + chr(10) if details else ''}"
                 "Choose Confirm Cancellation only if you want to proceed. "
                 "No cancellation has been submitted yet."

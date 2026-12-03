@@ -81,7 +81,7 @@ class CartHandler(BaseIntentHandler):
                 subtotal += float(str(item.get("price", 0)).replace(",", "")) * int(item.get("quantity", 0))
 
             text = (message or "").casefold()
-            percentage_match = re.search(r"\\b(\\d+(?:\\.\\d+)?)\\s*(?:%|percent)\\b?", text)
+            percentage_match = re.search(r"\\b(\\d+(?:\\.\\d+)?)\\s*(%|percent)(?![a-z])", text)
             if percentage_match:
                 percentage = min(100.0, max(0.0, float(percentage_match.group(1))))
                 savings = min(subtotal, subtotal * percentage / 100.0)

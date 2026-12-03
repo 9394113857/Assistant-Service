@@ -54,6 +54,27 @@ class OrderLifecycleHandlerTests(unittest.TestCase):
     @patch("app.intents.order_handler.ORDER_SERVICE_URL", "https://orders.example.com")
     @patch("app.intents.order_handler.requests.patch")
     @patch("app.intents.order_handler.requests.get")
+    def test_cancel_request_lists_all_eligible_placed_orders_for_button_selection(self, get, patch_request):
+        response = Mock(status_code=200)
+        response.json.return_value = {"orders": [
+            {"order_id": 2033, "status": "placed", "total_price": 75000},
+            {"order_id": 2032, "status": "cancelled", "total_price": 50000},
+            {"order_id": 2031, "status": "placed", "total_price": 21000},
+        ]}
+        get.return_value = response
+
+        with self._request_context():
+            result = OrderHandler().handle(7, "Cancel my order")
+
+        self.assertIn("[CANCEL_ORDER_OPTIONS]", result)
+        self.assertIn("Order #2033", result)
+        self.assertIn("Order #2031", result)
+        self.assertNotIn("Order #2032", result)
+        patch_request.assert_not_called()
+
+    @patch("app.intents.order_handler.ORDER_SERVICE_URL", "https://orders.example.com")
+    @patch("app.intents.order_handler.requests.patch")
+    @patch("app.intents.order_handler.requests.get")
     def test_confirmed_cancellation_fetches_order_by_id_then_patches(self, get, patch_request):
         order_response = Mock(status_code=200)
         order_response.json.return_value = {"order_id": 123, "status": "placed"}
@@ -89,7 +110,7 @@ class OrderLifecycleHandlerTests(unittest.TestCase):
         with self._request_context():
             result = OrderHandler().handle(7, "Cancel order #9876")
 
-        self.assertIn("CONFIRM CANCEL ORDER #9876", result)
+        self.assertIn("[CANCEL_ORDER_CONFIRM:9876]", result)
         self.assertEqual(get.call_args.args[0], "https://orders.example.com/api/orders/9876")
         patch_request.assert_not_called()
 

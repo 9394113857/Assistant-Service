@@ -43,7 +43,7 @@ class OrderLifecycleHandlerTests(unittest.TestCase):
         with self._request_context():
             result = OrderHandler().handle(7, "Cancel order #123")
 
-        self.assertIn("CONFIRM CANCEL ORDER #123", result)
+        self.assertIn("[CANCEL_ORDER_CONFIRM:123]", result)
         get.assert_called_once_with(
             "https://orders.example.com/api/orders/123",
             headers={"Authorization": "Bearer test-access-token"},

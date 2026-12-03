@@ -66,7 +66,7 @@ def detect_intent(message: str):
     )
     remove_named_item_pattern = (
         r"^(?:please\s+)?(?:remove|delete|discard)\s+"
-        r"(?!(?:my\s+)?(?:order|account|profile|address|message|file|history)\b)"
+        r"(?!(?:(?:my|the)\s+)?(?:order|account|profile|address|message|file|history)\b)"
         r"[a-z0-9][a-z0-9\s'&().-]*$"
     )
     if re.search(remove_cart_pattern, msg) or re.search(remove_named_item_pattern, msg):

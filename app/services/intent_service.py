@@ -57,6 +57,10 @@ def detect_intent(message: str):
     if re.search(r"\b(order|orders)\b.*\b(details?|items?)\b|\b(details?|items?)\b.*\b(order|orders)\b", msg):
         return "show_order_details", 0.94, "rule_v5"
 
+    # Discount calculations are estimates only and never mutate cart prices.
+    if re.search(r"\b(discount|save|savings|off)\b", msg) and re.search(r"\b(cart|basket)\b", msg):
+        return "calculate_cart_discount", 0.98, "rule_v5"
+
     # Cart mutations must be detected before the generic cart/basket lookup.
     # Also accept concise commands such as "remove Gaming Laptop Pro" when the
     # shopper is clearly issuing a cart-item action without saying "from my cart".

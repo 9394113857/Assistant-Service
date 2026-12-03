@@ -62,6 +62,8 @@ class IntentServiceTests(unittest.TestCase):
             "remove Gaming Laptop Pro from my cart": "remove_from_cart",
             "delete an item from my basket": "remove_from_cart",
             "show my cart": "view_cart",
+            "calculate 10% discount on my cart": "calculate_cart_discount",
+            "what if I get ₹5,000 off my cart": "calculate_cart_discount",
         }
         for message, expected in cases.items():
             with self.subTest(message=message):

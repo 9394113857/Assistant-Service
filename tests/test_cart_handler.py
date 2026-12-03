@@ -194,6 +194,53 @@ class CartHandlerTests(unittest.TestCase):
         self.assertIn("Removed Gaming Laptop Pro", result)
         self.assertEqual(mock_delete.call_args.args[0], "https://cart.example.com/api/cart/501")
 
+    @patch("app.intents.cart_handler.requests.post")
+    @patch("app.intents.cart_handler.requests.patch")
+    @patch("app.intents.cart_handler.requests.delete")
+    @patch("app.intents.cart_handler.requests.get")
+    @patch("app.intents.cart_handler.CART_SERVICE_URL", "https://cart.example.com")
+    def test_percentage_discount_is_temporary_and_does_not_mutate_cart(
+        self, mock_get, mock_delete, mock_patch, mock_post
+    ):
+        response = Mock(status_code=200)
+        response.json.return_value = [
+            {"name": "Gaming Laptop Pro", "color": "Silver", "quantity": 2, "price": 75000}
+        ]
+        mock_get.return_value = response
+
+        with self.app.test_request_context(
+            "/api/assistant/chat",
+            headers={"Authorization": "Bearer test-access-token"},
+        ):
+            result = CartHandler().handle(7, "Calculate 10% discount on my cart")
+
+        self.assertIn("Current cart subtotal: ₹150,000", result)
+        self.assertIn("Estimated savings: ₹15,000", result)
+        self.assertIn("Estimated payable: ₹135,000", result)
+        self.assertIn("cart and checkout prices are unchanged", result)
+        mock_get.assert_called_once()
+        mock_post.assert_not_called()
+        mock_patch.assert_not_called()
+        mock_delete.assert_not_called()
+
+    @patch("app.intents.cart_handler.requests.get")
+    @patch("app.intents.cart_handler.CART_SERVICE_URL", "https://cart.example.com")
+    def test_fixed_discount_is_capped_at_cart_subtotal(self, mock_get):
+        response = Mock(status_code=200)
+        response.json.return_value = [
+            {"name": "Item", "quantity": 1, "price": 2000}
+        ]
+        mock_get.return_value = response
+
+        with self.app.test_request_context(
+            "/api/assistant/chat",
+            headers={"Authorization": "Bearer test-access-token"},
+        ):
+            result = CartHandler().handle(7, "What if I get ₹5,000 off my cart?")
+
+        self.assertIn("Estimated savings: ₹2,000", result)
+        self.assertIn("Estimated payable: ₹0", result)
+
     def test_guest_cannot_access_cart_handler(self):
         with self.app.test_request_context("/api/assistant/chat"):
             result = CartHandler().handle(None, "Show my cart")

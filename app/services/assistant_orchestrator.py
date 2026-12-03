@@ -12,7 +12,7 @@ CONFIDENCE_THRESHOLD = 0.60
 
 # Account-specific commerce actions must remain protected for guest sessions.
 LOGIN_REQUIRED_INTENTS = {
-    "add_to_cart", "view_cart", "update_cart_quantity", "remove_from_cart", "checkout", "checkout_confirm",
+    "add_to_cart", "view_cart", "calculate_cart_discount", "update_cart_quantity", "remove_from_cart", "checkout", "checkout_confirm",
     "order", "show_orders", "track_order", "show_order_details",
     "cancel_order", "recommendation", "recommend_product",
 }
@@ -23,6 +23,7 @@ def guest_login_message(intent):
     prompts = {
         "add_to_cart": "Please log in to add products to your cart.",
         "view_cart": "Please log in to view your cart.",
+        "calculate_cart_discount": "Please log in to calculate a discount estimate for your cart.",
         "update_cart_quantity": "Please log in to update your cart.",
         "remove_from_cart": "Please log in to remove items from your cart.",
         "checkout": "Please log in to proceed with checkout.",

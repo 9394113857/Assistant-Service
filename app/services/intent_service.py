@@ -57,8 +57,20 @@ def detect_intent(message: str):
     if re.search(r"\b(order|orders)\b.*\b(details?|items?)\b|\b(details?|items?)\b.*\b(order|orders)\b", msg):
         return "show_order_details", 0.94, "rule_v5"
 
-    # Explicit cart actions must not fall through to product catalogue search.
-    if re.search(r"\b(add|put|move)\b.*\b(cart|basket)\b", msg):
+    # Cart mutations must be detected before the generic cart/basket lookup.
+    remove_cart_pattern = (
+        r"\b(remove|delete|discard)\b.*\b(cart|basket|item|product)\b|"
+        r"\b(remove|delete|discard)\b.*\bfrom\s+(?:my\s+)?(?:cart|basket)\b"
+    )
+    if re.search(remove_cart_pattern, msg):
+        return "remove_from_cart", 0.98, "rule_v5"
+
+    quantity_action = r"\b(increase|decrease|raise|lower|reduce|increment|decrement|set|change|update|make)\b"
+    quantity_target = r"\b(quantity|qty|cart|basket|to\s+\d+|by\s+\d+)\b"
+    if re.search(quantity_action, msg) and re.search(quantity_target, msg):
+        return "update_cart_quantity", 0.98, "rule_v5"
+
+    if re.search(r"\b(add|put|move|include)\b.*\b(cart|basket)\b", msg):
         return "add_to_cart", 0.96, "rule_v4"
     if re.search(r"\b(cart|basket)\b", msg):
         return "view_cart", 0.94, "rule_v4"

@@ -171,6 +171,8 @@ jobs:
       - name: 📧 CI Validation Success Email
         if: success()
         uses: dawidd6/action-send-mail@v3
+        # Email is best-effort: Gmail quota/SMTP failures must not fail CI or Docker publishing.
+        continue-on-error: true
         with:
           server_address: smtp.gmail.com
           server_port: 465
@@ -194,6 +196,8 @@ jobs:
       - name: 📧 CI Validation Failure Email
         if: failure()
         uses: dawidd6/action-send-mail@v3
+        # Email is best-effort: Gmail quota/SMTP failures must not fail CI or Docker publishing.
+        continue-on-error: true
         with:
           server_address: smtp.gmail.com
           server_port: 465
@@ -381,6 +385,8 @@ jobs:
       - name: 📧 Docker Release Success Email
         if: success()
         uses: dawidd6/action-send-mail@v3
+        # Email is best-effort: Gmail quota/SMTP failures must not fail CI or Docker publishing.
+        continue-on-error: true
         with:
           server_address: smtp.gmail.com
           server_port: 465
@@ -405,6 +411,8 @@ jobs:
       - name: 📧 Docker Release Failure Email
         if: failure()
         uses: dawidd6/action-send-mail@v3
+        # Email is best-effort: Gmail quota/SMTP failures must not fail CI or Docker publishing.
+        continue-on-error: true
         with:
           server_address: smtp.gmail.com
           server_port: 465

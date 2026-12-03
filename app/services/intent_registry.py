@@ -31,6 +31,8 @@ INTENT_HANDLER_MAP = {
     "recommend_product": RecommendationHandler,
     "add_to_cart": CartHandler,
     "view_cart": CartHandler,
+    "update_cart_quantity": CartHandler,
+    "remove_from_cart": CartHandler,
     "greeting": GreetingHandler,
     "assistant_identity": GreetingHandler,
     "assistant_about": GreetingHandler,

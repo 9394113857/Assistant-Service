@@ -127,6 +127,73 @@ class CartHandlerTests(unittest.TestCase):
         self.assertIn("Cart total: ₹75,000", result)
         self.assertEqual(mock_get.call_args.kwargs["headers"]["Authorization"], "Bearer test-access-token")
 
+    @patch("app.intents.cart_handler.requests.patch")
+    @patch("app.intents.cart_handler.requests.get")
+    @patch("app.intents.cart_handler.CART_SERVICE_URL", "https://cart.example.com")
+    def test_chatbot_updates_quantity_using_cart_item_id(self, mock_get, mock_patch):
+        cart_response = Mock(status_code=200)
+        cart_response.json.return_value = [
+            {
+                "cart_item_id": 501,
+                "product_id": 10,
+                "variant_id": 101,
+                "name": "Gaming Laptop Pro",
+                "color": "Silver",
+                "price": 75000,
+                "quantity": 2,
+            }
+        ]
+        mock_get.return_value = cart_response
+        update_response = Mock(status_code=200)
+        update_response.json.return_value = {"item": {"quantity": 3}}
+        mock_patch.return_value = update_response
+
+        with self.app.test_request_context(
+            "/api/assistant/chat",
+            headers={"Authorization": "Bearer test-access-token"},
+        ):
+            result = CartHandler().handle(
+                7, "Increase Gaming Laptop Pro quantity to 3 in my cart"
+            )
+
+        self.assertIn("quantity to 3", result)
+        self.assertEqual(mock_patch.call_args.args[0], "https://cart.example.com/api/cart/501")
+        self.assertEqual(mock_patch.call_args.kwargs["json"], {"quantity": 3})
+        self.assertEqual(
+            mock_patch.call_args.kwargs["headers"]["Authorization"],
+            "Bearer test-access-token",
+        )
+
+    @patch("app.intents.cart_handler.requests.delete")
+    @patch("app.intents.cart_handler.requests.get")
+    @patch("app.intents.cart_handler.CART_SERVICE_URL", "https://cart.example.com")
+    def test_chatbot_removes_item_from_shared_cart(self, mock_get, mock_delete):
+        cart_response = Mock(status_code=200)
+        cart_response.json.return_value = [
+            {
+                "cart_item_id": 501,
+                "product_id": 10,
+                "variant_id": 101,
+                "name": "Gaming Laptop Pro",
+                "color": "Silver",
+                "price": 75000,
+                "quantity": 2,
+            }
+        ]
+        mock_get.return_value = cart_response
+        mock_delete.return_value = Mock(status_code=200)
+
+        with self.app.test_request_context(
+            "/api/assistant/chat",
+            headers={"Authorization": "Bearer test-access-token"},
+        ):
+            result = CartHandler().handle(
+                7, "Remove Gaming Laptop Pro from my cart"
+            )
+
+        self.assertIn("Removed Gaming Laptop Pro", result)
+        self.assertEqual(mock_delete.call_args.args[0], "https://cart.example.com/api/cart/501")
+
     def test_guest_cannot_access_cart_handler(self):
         with self.app.test_request_context("/api/assistant/chat"):
             result = CartHandler().handle(None, "Show my cart")

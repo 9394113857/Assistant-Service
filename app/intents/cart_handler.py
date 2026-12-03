@@ -52,7 +52,7 @@ class CartHandler(BaseIntentHandler):
         headers = {"Authorization": token}
         text = (message or "").lower()
 
-        if re.search(r"\b(discount|save|savings)\\b", text) and re.search(r"\b(cart|basket)\\b", text):
+        if re.search(r"\b(discount|save|savings|off)\b", text) and re.search(r"\b(cart|basket)\b", text):
             return self._calculate_discount(cart_url, headers, message)
 
         if re.search(r"\b(remove|delete|discard)\b", text):
@@ -81,16 +81,16 @@ class CartHandler(BaseIntentHandler):
                 subtotal += float(str(item.get("price", 0)).replace(",", "")) * int(item.get("quantity", 0))
 
             text = (message or "").casefold()
-            percentage_match = re.search(r"\b(\\d+(?:\\.\\d+)?)\\s*(%|percent)(?![a-z])", text)
+            percentage_match = re.search(r"\b(\d+(?:\.\d+)?)\s*(%|percent)(?![a-z])", text)
             if percentage_match:
                 percentage = min(100.0, max(0.0, float(percentage_match.group(1))))
                 savings = min(subtotal, subtotal * percentage / 100.0)
                 discount_label = f"{percentage:g}%"
             else:
                 fixed_match = re.search(
-                    r"(?:₹|rs\\.?|rupees?)\\s*([\\d,]+(?:\\.\\d+)?)|"
-                    r"\b([\\d,]+(?:\\.\\d+)?)\\s*(?:rupees?|rs\\.?)\\b|"
-                    r"\b([\\d,]+(?:\\.\\d+)?)\\s+off\\b",
+                    r"(?:₹|rs\.?|rupees?)\s*([\d,]+(?:\.\d+)?)|"
+                    r"\b([\d,]+(?:\.\d+)?)\s*(?:rupees?|rs\.?)\b|"
+                    r"\b([\d,]+(?:\.\d+)?)\s+off\b",
                     text,
                 )
                 if not fixed_match:
@@ -102,11 +102,11 @@ class CartHandler(BaseIntentHandler):
 
             payable = max(0.0, subtotal - savings)
             return (
-                "Temporary cart discount estimate (not applied):\\n"
-                f"- Current cart subtotal: {_format_price(subtotal)}\\n"
-                f"- Discount: {discount_label}\\n"
-                f"- Estimated savings: {_format_price(savings)}\\n"
-                f"- Estimated payable: {_format_price(payable)}\\n"
+                "Temporary cart discount estimate (not applied):\n"
+                f"- Current cart subtotal: {_format_price(subtotal)}\n"
+                f"- Discount: {discount_label}\n"
+                f"- Estimated savings: {_format_price(savings)}\n"
+                f"- Estimated payable: {_format_price(payable)}\n"
                 "This is only a simulation. Your saved cart and checkout prices are unchanged."
             )
         except requests.Timeout:

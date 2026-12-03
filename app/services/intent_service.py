@@ -58,11 +58,18 @@ def detect_intent(message: str):
         return "show_order_details", 0.94, "rule_v5"
 
     # Cart mutations must be detected before the generic cart/basket lookup.
+    # Also accept concise commands such as "remove Gaming Laptop Pro" when the
+    # shopper is clearly issuing a cart-item action without saying "from my cart".
     remove_cart_pattern = (
         r"\b(remove|delete|discard)\b.*\b(cart|basket|item|product)\b|"
         r"\b(remove|delete|discard)\b.*\bfrom\s+(?:my\s+)?(?:cart|basket)\b"
     )
-    if re.search(remove_cart_pattern, msg):
+    remove_named_item_pattern = (
+        r"^(?:please\s+)?(?:remove|delete|discard)\s+"
+        r"(?!(?:my\s+)?(?:order|account|profile|address|message|file|history)\b)"
+        r"[a-z0-9][a-z0-9\s'&().-]*$"
+    )
+    if re.search(remove_cart_pattern, msg) or re.search(remove_named_item_pattern, msg):
         return "remove_from_cart", 0.98, "rule_v5"
 
     quantity_action = r"\b(increase|decrease|raise|lower|reduce|increment|decrement|set|change|update|make)\b"

@@ -52,6 +52,9 @@ class CartHandler(BaseIntentHandler):
         headers = {"Authorization": token}
         text = (message or "").lower()
 
+        if re.search(r"\\b(discount|save|savings)\\b", text) and re.search(r"\\b(cart|basket)\\b", text):
+            return self._calculate_discount(cart_url, headers, message)
+
         if re.search(r"\b(remove|delete|discard)\b", text):
             return self._remove_from_cart(cart_url, headers, message)
         if re.search(r"\b(increase|decrease|raise|lower|reduce|increment|decrement|set|change|update|make)\b", text):
@@ -61,6 +64,55 @@ class CartHandler(BaseIntentHandler):
         if re.search(r"\b(cart|basket)\b", text):
             return self._view_cart(cart_url, headers)
         return "Would you like to add an item, change a quantity, remove an item, or view your cart?"
+
+    def _calculate_discount(self, cart_url, headers, message):
+        """Calculate a temporary estimate from current cart data; never write to the cart."""
+        try:
+            items, error = self._get_cart_items(cart_url, headers)
+            if error:
+                return error
+            if not items:
+                return "Your cart is empty, so there is no discount to calculate."
+
+            subtotal = 0.0
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                subtotal += float(str(item.get("price", 0)).replace(",", "")) * int(item.get("quantity", 0))
+
+            text = (message or "").casefold()
+            percentage_match = re.search(r"\\b(\\d+(?:\\.\\d+)?)\\s*(?:%|percent)\\b?", text)
+            if percentage_match:
+                percentage = min(100.0, max(0.0, float(percentage_match.group(1))))
+                savings = min(subtotal, subtotal * percentage / 100.0)
+                discount_label = f"{percentage:g}%"
+            else:
+                fixed_match = re.search(
+                    r"(?:₹|rs\\.?|rupees?)\\s*([\\d,]+(?:\\.\\d+)?)|"
+                    r"\\b([\\d,]+(?:\\.\\d+)?)\\s*(?:rupees?|rs\\.?)\\b|"
+                    r"\\b([\\d,]+(?:\\.\\d+)?)\\s+off\\b",
+                    text,
+                )
+                if not fixed_match:
+                    return "Tell me a discount to estimate, for example: calculate 10% discount on my cart or ₹5,000 off my cart."
+                amount_text = next(group for group in fixed_match.groups() if group)
+                amount = max(0.0, float(amount_text.replace(",", "")))
+                savings = min(subtotal, amount)
+                discount_label = _format_price(amount)
+
+            payable = max(0.0, subtotal - savings)
+            return (
+                "Temporary cart discount estimate (not applied):\\n"
+                f"- Current cart subtotal: {_format_price(subtotal)}\\n"
+                f"- Discount: {discount_label}\\n"
+                f"- Estimated savings: {_format_price(savings)}\\n"
+                f"- Estimated payable: {_format_price(payable)}\\n"
+                "This is only a simulation. Your saved cart and checkout prices are unchanged."
+            )
+        except requests.Timeout:
+            return "Cart service took too long to respond. Please try again."
+        except (requests.RequestException, ValueError, TypeError):
+            return "Could not calculate a discount estimate from your cart. Please try again."
 
     def _get_cart_items(self, cart_url, headers):
         response = requests.get(cart_url, headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT)

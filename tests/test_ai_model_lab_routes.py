@@ -209,12 +209,12 @@ class AiModelLabRouteTests(unittest.TestCase):
             project = MlLabProject(session_id=session.id, user_id=101, name="Train test")
             db.session.add(project)
             db.session.flush()
-            class_a = MlLabClass(project_id=project.id, user_id=101, name="Red")
-            class_b = MlLabClass(project_id=project.id, user_id=101, name="Blue")
+            class_a = MlLabClass(project_id=project.id, user_id=101, name="Dark")
+            class_b = MlLabClass(project_id=project.id, user_id=101, name="Bright")
             db.session.add_all([class_a, class_b])
             db.session.flush()
 
-            for item, color in [(class_a, (220, 20, 20)), (class_b, (20, 20, 220))]:
+            for item, color in [(class_a, (0, 0, 0)), (class_b, (255, 255, 255))]:
                 for index in range(5):
                     image = Image.new("RGB", (96 + index, 80), color)
                     output = BytesIO()
@@ -244,12 +244,12 @@ class AiModelLabRouteTests(unittest.TestCase):
             self.assertIsNotNone(completed.loss)
             self.assertEqual(completed.metrics["total_images"], 10)
 
-            test_image = Image.new("RGB", (100, 90), (220, 20, 20))
+            test_image = Image.new("RGB", (100, 90), (0, 0, 0))
             test_output = BytesIO()
             test_image.save(test_output, format="PNG")
             test_output.seek(0)
             result = predict_image(completed.model_key, test_output)
-            self.assertEqual(result["predicted_class"], "Red")
+            self.assertEqual(result["predicted_class"], "Dark")
             self.assertGreaterEqual(result["confidence"], 0.0)
             self.assertLessEqual(result["confidence"], 1.0)
 

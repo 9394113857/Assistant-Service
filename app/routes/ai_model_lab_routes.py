@@ -8,6 +8,7 @@ from flask_jwt_extended import get_jwt, get_jwt_identity, jwt_required
 
 from app.extensions import db
 from app.models.ml_lab_project import MlLabProject
+from app.models.ml_lab_class import MlLabClass
 from app.models.ml_lab_session import MlLabSession
 
 ai_model_lab_bp = Blueprint("ai_model_lab", __name__)
@@ -184,6 +185,94 @@ def create_project():
         "message": "AI Model Lab project created",
         "project": _project_payload(project),
     }), 201
+
+
+@ai_model_lab_bp.get("/projects/<int:project_id>/classes")
+@jwt_required()
+def list_classes(project_id):
+    user_id, error = _authenticated_user()
+    if error:
+        return error
+
+    session = _active_session(user_id, create=False)
+    if session is None:
+        db.session.commit()
+        return jsonify({"items": []}), 200
+
+    project = MlLabProject.query.filter_by(
+        id=project_id, user_id=user_id, session_id=session.id
+    ).first()
+    if project is None:
+        return jsonify({"error": "Project not found"}), 404
+
+    return jsonify({"items": [{
+        "id": item.id,
+        "name": item.name,
+        "created_at": item.created_at.isoformat() if item.created_at else None,
+    } for item in project.classes]}), 200
+
+
+@ai_model_lab_bp.post("/projects/<int:project_id>/classes")
+@jwt_required()
+def create_class(project_id):
+    user_id, error = _authenticated_user()
+    if error:
+        return error
+
+    data = request.get_json(silent=True) or {}
+    name = data.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return jsonify({"error": "Class name is required"}), 400
+    name = name.strip()
+    if len(name) > 60:
+        return jsonify({"error": "Class name must be 60 characters or fewer"}), 400
+
+    session = _active_session(user_id, create=False)
+    if session is None:
+        db.session.commit()
+        return jsonify({"error": "Project not found"}), 404
+
+    project = MlLabProject.query.filter_by(
+        id=project_id, user_id=user_id, session_id=session.id
+    ).first()
+    if project is None:
+        return jsonify({"error": "Project not found"}), 404
+
+    duplicate = MlLabClass.query.filter(
+        MlLabClass.project_id == project.id,
+        db.func.lower(MlLabClass.name) == name.lower(),
+    ).first()
+    if duplicate:
+        return jsonify({"error": "A class with this name already exists"}), 409
+    if len(project.classes) >= 20:
+        return jsonify({"error": "A project can contain at most 20 classes"}), 400
+
+    item = MlLabClass(project_id=project.id, user_id=user_id, name=name)
+    db.session.add(item)
+    db.session.commit()
+    return jsonify({
+        "message": "Class created",
+        "class": {"id": item.id, "name": item.name, "created_at": item.created_at.isoformat()},
+    }), 201
+
+
+@ai_model_lab_bp.delete("/classes/<int:class_id>")
+@jwt_required()
+def delete_class(class_id):
+    user_id, error = _authenticated_user()
+    if error:
+        return error
+
+    item = MlLabClass.query.filter_by(id=class_id, user_id=user_id).first()
+    if item is None:
+        return jsonify({"error": "Class not found"}), 404
+    project = MlLabProject.query.filter_by(id=item.project_id, user_id=user_id).first()
+    if project is None:
+        return jsonify({"error": "Class not found"}), 404
+
+    db.session.delete(item)
+    db.session.commit()
+    return jsonify({"message": "Class deleted"}), 200
 
 
 @ai_model_lab_bp.delete("/projects/<int:project_id>")

@@ -44,8 +44,24 @@ def upgrade():
     op.create_index("ix_ml_lab_projects_session_id", "ml_lab_projects", ["session_id"])
     op.create_index("ix_ml_lab_projects_user_id", "ml_lab_projects", ["user_id"])
 
+    op.create_table(
+        "ml_lab_classes",
+        sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column("project_id", sa.Integer(), nullable=False),
+        sa.Column("user_id", sa.Integer(), nullable=False),
+        sa.Column("name", sa.String(length=60), nullable=False),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.ForeignKeyConstraint(["project_id"], ["ml_lab_projects.id"], ondelete="CASCADE"),
+        sa.UniqueConstraint("project_id", "name", name="uq_ml_lab_class_project_name"),
+    )
+    op.create_index("ix_ml_lab_classes_project_id", "ml_lab_classes", ["project_id"])
+    op.create_index("ix_ml_lab_classes_user_id", "ml_lab_classes", ["user_id"])
+
 
 def downgrade():
+    op.drop_index("ix_ml_lab_classes_user_id", table_name="ml_lab_classes")
+    op.drop_index("ix_ml_lab_classes_project_id", table_name="ml_lab_classes")
+    op.drop_table("ml_lab_classes")
     op.drop_index("ix_ml_lab_projects_user_id", table_name="ml_lab_projects")
     op.drop_index("ix_ml_lab_projects_session_id", table_name="ml_lab_projects")
     op.drop_table("ml_lab_projects")

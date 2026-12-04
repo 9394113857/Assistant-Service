@@ -13,6 +13,11 @@ from flask_cors import CORS
 from .models.chat_session import ChatSession
 from .models.chat_message import ChatMessage
 from .models.assistant_training_log import AssistantTrainingLog
+from .models.ml_lab_session import MlLabSession
+from .models.ml_lab_project import MlLabProject
+from .models.ml_lab_class import MlLabClass
+from .models.ml_lab_image import MlLabImage
+from .models.ml_lab_training_run import MlLabTrainingRun
 
 
 def create_app(testing: bool = False):
@@ -93,7 +98,9 @@ def create_app(testing: bool = False):
     # Register Routes
     # --------------------------
     from .routes.assistant_routes import assistant_bp
+    from .routes.ai_model_lab_routes import ai_model_lab_bp
     app.register_blueprint(assistant_bp, url_prefix="/api/v1/assistant")
+    app.register_blueprint(ai_model_lab_bp, url_prefix="/api/v1/ml-lab")
 
     # --------------------------
     # Build metadata and Health Check

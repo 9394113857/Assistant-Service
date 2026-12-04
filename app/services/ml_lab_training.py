@@ -14,6 +14,7 @@ from sklearn.svm import SVC
 
 from app.extensions import db
 from app.models.ml_lab_image import MlLabImage
+from app.models.ml_lab_class import MlLabClass
 from app.models.ml_lab_training_run import MlLabTrainingRun
 from app.services.ml_lab_image_storage import open_image
 
@@ -46,18 +47,22 @@ def _train(app, run_id, project_id, user_id):
             run.started_at = datetime.utcnow()
             db.session.commit()
 
-            records = MlLabImage.query.filter_by(
-                project_id=project_id, user_id=user_id
-            ).order_by(MlLabImage.id.asc()).all()
-            class_names = sorted({record.class_name for record in records})
-            counts = {name: sum(1 for record in records if record.class_name == name) for name in class_names}
+            records = (
+                db.session.query(MlLabImage, MlLabClass.name)
+                .join(MlLabClass, MlLabClass.id == MlLabImage.class_id)
+                .filter(MlLabImage.project_id == project_id, MlLabImage.user_id == user_id)
+                .order_by(MlLabImage.id.asc())
+                .all()
+            )
+            class_names = sorted({class_name for _, class_name in records})
+            counts = {name: sum(1 for _, label in records if label == name) for name in class_names}
             if len(class_names) < 2:
                 raise ValueError("Add images to at least two classes before training")
             if any(count < 5 for count in counts.values()):
                 raise ValueError("Add at least 5 images to every class before training")
 
-            x = np.stack([_features(record.storage_key) for record in records])
-            y = np.asarray([record.class_name for record in records])
+            x = np.stack([_features(record.storage_key) for record, _ in records])
+            y = np.asarray([class_name for _, class_name in records])
             _set_status(run_id, progress=35, message="Splitting the dataset for evaluation")
 
             x_train, x_test, y_train, y_test = train_test_split(

@@ -16,6 +16,8 @@ from .models.assistant_training_log import AssistantTrainingLog
 from .models.ml_lab_session import MlLabSession
 from .models.ml_lab_project import MlLabProject
 from .models.ml_lab_class import MlLabClass
+from .models.ml_lab_image import MlLabImage
+from .models.ml_lab_training_run import MlLabTrainingRun
 
 
 def create_app(testing: bool = False):

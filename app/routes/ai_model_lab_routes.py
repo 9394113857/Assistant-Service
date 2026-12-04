@@ -516,6 +516,7 @@ def get_training_run(run_id):
         "progress": run.progress,
         "message": run.message,
         "accuracy": run.accuracy,
+        "loss": run.loss,
         "class_names": run.class_names,
         "metrics": run.metrics,
         "error": run.error,

@@ -20,3 +20,5 @@ class MlLabTrainingRun(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
     started_at = db.Column(db.DateTime, nullable=True)
     completed_at = db.Column(db.DateTime, nullable=True)
+
+    project = db.relationship("MlLabProject")

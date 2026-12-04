@@ -1,18 +1,18 @@
 from datetime import datetime, timedelta
 
+import os
+
 import requests
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt, get_jwt_identity, jwt_required
-from flask_jwt_extended.exceptions import JWTExtendedException
 
-from app.config import Config
 from app.extensions import db
 from app.models.ml_lab_project import MlLabProject
 from app.models.ml_lab_session import MlLabSession
 
 ai_model_lab_bp = Blueprint("ai_model_lab", __name__)
 SESSION_TTL_HOURS = 12
-AUTH_SERVICE_URL = __import__("os").getenv(
+AUTH_SERVICE_URL = os.getenv(
     "AUTH_SERVICE_URL",
     "https://backend-auth-service-ks6f.onrender.com",
 ).rstrip("/")
@@ -70,8 +70,9 @@ def _active_session(user_id, create=False):
         .first()
     )
     if session and session.expires_at <= now:
-        session.status = "expired"
-        session.ended_at = now
+        # Expired temporary workspaces are deleted on the next authenticated
+        # workspace request, providing a fallback if browser logout never ran.
+        db.session.delete(session)
         db.session.flush()
         session = None
 

@@ -281,6 +281,7 @@ def delete_class(class_id):
     images = MlLabImage.query.filter_by(class_id=item.id, user_id=user_id).all()
     for image in images:
         delete_image_files(image.storage_key, image.thumbnail_key)
+    _invalidate_project_models(project.id, user_id)
     db.session.delete(item)
     db.session.commit()
     return jsonify({"message": "Class deleted"}), 200
@@ -333,6 +334,15 @@ def end_current_session():
     }), 200
 
 
+def _invalidate_project_models(project_id, user_id):
+    MlLabTrainingRun.query.filter_by(
+        project_id=project_id, user_id=user_id, status="completed"
+    ).update({"status": "stale", "message": "Dataset changed; train again to refresh this model"})
+    project = MlLabProject.query.filter_by(id=project_id, user_id=user_id).first()
+    if project:
+        project.status = "draft"
+
+
 def _owned_project(user_id, project_id):
     session = _active_session(user_id, create=False)
     if session is None:
@@ -380,6 +390,7 @@ def upload_class_image(project_id, class_id):
         file_size=processed["file_size"],
     )
     db.session.add(record)
+    _invalidate_project_models(project_id, user_id)
     db.session.commit()
     return jsonify({
         "message": "Image uploaded and normalized",
@@ -455,6 +466,7 @@ def delete_project_image(image_id):
     if project is None:
         return jsonify({"error": "Image not found"}), 404
     delete_image_files(image.storage_key, image.thumbnail_key)
+    _invalidate_project_models(project.id, user_id)
     db.session.delete(image)
     db.session.commit()
     return jsonify({"message": "Image removed from dataset"}), 200

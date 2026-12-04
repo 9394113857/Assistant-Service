@@ -1,4 +1,7 @@
 import unittest
+import os
+import tempfile
+from unittest.mock import patch
 from io import BytesIO
 from PIL import Image
 from unittest.mock import Mock, patch
@@ -9,6 +12,9 @@ from app.models.ml_lab_project import MlLabProject
 from app.models.ml_lab_class import MlLabClass
 from app.models.ml_lab_session import MlLabSession
 from app.models.ml_lab_image import MlLabImage
+from app.models.ml_lab_training_run import MlLabTrainingRun
+from app.services.ml_lab_image_storage import process_and_store_image
+from app.services.ml_lab_training import _train, predict_image
 from flask_jwt_extended import create_access_token
 
 
@@ -193,6 +199,58 @@ class AiModelLabRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(MlLabClass.query.count(), 0)
 
+
+    def test_real_training_creates_metrics_and_predicts_unseen_image(self):
+        with tempfile.TemporaryDirectory() as storage_dir, patch.dict(os.environ, {"ML_LAB_TEMP_DIR": storage_dir}):
+            session = MlLabSession(user_id=101, expires_at=__import__("datetime").datetime.utcnow())
+            db.session.add(session)
+            db.session.flush()
+            project = MlLabProject(session_id=session.id, user_id=101, name="Train test")
+            db.session.add(project)
+            db.session.flush()
+            class_a = MlLabClass(project_id=project.id, user_id=101, name="Red")
+            class_b = MlLabClass(project_id=project.id, user_id=101, name="Blue")
+            db.session.add_all([class_a, class_b])
+            db.session.flush()
+
+            for item, color in [(class_a, (220, 20, 20)), (class_b, (20, 20, 220))]:
+                for index in range(5):
+                    image = Image.new("RGB", (96 + index, 80), color)
+                    output = BytesIO()
+                    image.save(output, format="PNG")
+                    output.seek(0)
+                    stored = process_and_store_image(output, 101, project.id)
+                    db.session.add(MlLabImage(
+                        project_id=project.id,
+                        class_id=item.id,
+                        user_id=101,
+                        storage_key=stored["storage_key"],
+                        thumbnail_key=stored["thumbnail_key"],
+                        original_filename=f"{item.name}-{index}.png",
+                        width=stored["width"],
+                        height=stored["height"],
+                        file_size=stored["file_size"],
+                    ))
+
+            run = MlLabTrainingRun(project_id=project.id, user_id=101)
+            db.session.add(run)
+            db.session.commit()
+            _train(self.app, run.id, project.id, 101)
+
+            completed = db.session.get(MlLabTrainingRun, run.id)
+            self.assertEqual(completed.status, "completed")
+            self.assertIsNotNone(completed.accuracy)
+            self.assertIsNotNone(completed.loss)
+            self.assertEqual(completed.metrics["total_images"], 10)
+
+            test_image = Image.new("RGB", (100, 90), (220, 20, 20))
+            test_output = BytesIO()
+            test_image.save(test_output, format="PNG")
+            test_output.seek(0)
+            result = predict_image(completed.model_key, test_output)
+            self.assertEqual(result["predicted_class"], "Red")
+            self.assertGreaterEqual(result["confidence"], 0.0)
+            self.assertLessEqual(result["confidence"], 1.0)
 
     @patch("app.routes.ai_model_lab_routes.requests.get")
     def test_image_upload_is_normalized_and_user_can_manage_dataset(self, get_profile):

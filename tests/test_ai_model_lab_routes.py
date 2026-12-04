@@ -75,7 +75,7 @@ class AiModelLabRouteTests(unittest.TestCase):
 
     @patch("app.routes.ai_model_lab_routes.requests.get")
     def test_user_cannot_access_another_users_project(self, get_profile):
-        get_profile.return_value = self.mock_profile(user_id=202)
+        get_profile.return_value = self.mock_profile(user_id=101)
         session = MlLabSession(user_id=202, expires_at=__import__("datetime").datetime.utcnow())
         db.session.add(session)
         db.session.flush()

@@ -5,6 +5,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_PIXELS = 25_000_000
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 MODEL_SIZE = (224, 224)
 ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP"}
 
@@ -55,7 +56,7 @@ def process_and_store_image(file_stream, user_id, project_id):
             thumb.thumbnail((256, 256), Image.Resampling.LANCZOS)
     except ImageValidationError:
         raise
-    except (UnidentifiedImageError, OSError, ValueError):
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
         raise ImageValidationError("This file is not a valid supported image")
 
     image_id = uuid.uuid4().hex

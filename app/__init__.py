@@ -15,6 +15,7 @@ from .models.chat_message import ChatMessage
 from .models.assistant_training_log import AssistantTrainingLog
 from .models.ml_lab_session import MlLabSession
 from .models.ml_lab_project import MlLabProject
+from .models.ml_lab_class import MlLabClass
 
 
 def create_app(testing: bool = False):

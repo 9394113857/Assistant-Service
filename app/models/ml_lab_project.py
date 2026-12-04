@@ -28,3 +28,10 @@ class MlLabProject(db.Model):
         default=datetime.utcnow,
         onupdate=datetime.utcnow,
     )
+
+    classes = db.relationship(
+        "MlLabClass",
+        backref="project",
+        cascade="all, delete-orphan",
+        lazy=True,
+    )

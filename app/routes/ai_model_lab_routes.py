@@ -79,6 +79,8 @@ def _active_session(user_id, create=False):
     if session and session.expires_at <= now:
         # Expired temporary workspaces are deleted on the next authenticated
         # workspace request, providing a fallback if browser logout never ran.
+        for project in session.projects:
+            delete_project_files(user_id, project.id)
         db.session.delete(session)
         db.session.flush()
         session = None
@@ -276,6 +278,9 @@ def delete_class(class_id):
     if project is None:
         return jsonify({"error": "Class not found"}), 404
 
+    images = MlLabImage.query.filter_by(class_id=item.id, user_id=user_id).all()
+    for image in images:
+        delete_image_files(image.storage_key, image.thumbnail_key)
     db.session.delete(item)
     db.session.commit()
     return jsonify({"message": "Class deleted"}), 200
@@ -295,6 +300,7 @@ def delete_project(project_id):
     if project is None:
         return jsonify({"error": "Project not found"}), 404
 
+    delete_project_files(user_id, project.id)
     db.session.delete(project)
     db.session.commit()
     return jsonify({"message": "Temporary project deleted"}), 200
@@ -315,6 +321,8 @@ def end_current_session():
     deleted_projects = 0
     for session in sessions:
         deleted_projects += len(session.projects)
+        for project in session.projects:
+            delete_project_files(user_id, project.id)
         db.session.delete(session)
     db.session.commit()
 

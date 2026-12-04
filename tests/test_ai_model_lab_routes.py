@@ -1,4 +1,6 @@
 import unittest
+from io import BytesIO
+from PIL import Image
 from unittest.mock import Mock, patch
 
 from app import create_app
@@ -6,6 +8,7 @@ from app.extensions import db
 from app.models.ml_lab_project import MlLabProject
 from app.models.ml_lab_class import MlLabClass
 from app.models.ml_lab_session import MlLabSession
+from app.models.ml_lab_image import MlLabImage
 from flask_jwt_extended import create_access_token
 
 
@@ -21,6 +24,13 @@ class AiModelLabRouteTests(unittest.TestCase):
         db.session.remove()
         db.drop_all()
         self.context.pop()
+
+    def png_upload(self, filename="sample.png", size=(640, 320)):
+        image = Image.new("RGB", size, (120, 40, 200))
+        output = BytesIO()
+        image.save(output, format="PNG")
+        output.seek(0)
+        return (output, filename)
 
     def headers(self, identity="101", role="user"):
         token = create_access_token(
@@ -182,6 +192,98 @@ class AiModelLabRouteTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 403)
         self.assertEqual(MlLabClass.query.count(), 0)
+
+
+    @patch("app.routes.ai_model_lab_routes.requests.get")
+    def test_image_upload_is_normalized_and_user_can_manage_dataset(self, get_profile):
+        get_profile.return_value = self.mock_profile()
+        project_response = self.client.post(
+            "/api/v1/ml-lab/projects",
+            json={"name": "Image test"},
+            headers=self.headers(),
+        )
+        project_id = project_response.get_json()["project"]["id"]
+        class_response = self.client.post(
+            f"/api/v1/ml-lab/projects/{project_id}/classes",
+            json={"name": "Purple object"},
+            headers=self.headers(),
+        )
+        class_id = class_response.get_json()["class"]["id"]
+
+        uploaded = self.client.post(
+            f"/api/v1/ml-lab/projects/{project_id}/classes/{class_id}/images",
+            data={"image": self.png_upload()},
+            headers=self.headers(),
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(uploaded.status_code, 201)
+        image = uploaded.get_json()["image"]
+        self.assertEqual(image["width"], 224)
+        self.assertEqual(image["height"], 224)
+        self.assertEqual(MlLabImage.query.count(), 1)
+
+        listed = self.client.get(
+            f"/api/v1/ml-lab/projects/{project_id}/images",
+            headers=self.headers(),
+        )
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual(len(listed.get_json()["items"]), 1)
+
+        preview = self.client.get(
+            f"/api/v1/ml-lab/images/{image['id']}/thumbnail",
+            headers=self.headers(),
+        )
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview.mimetype, "image/jpeg")
+
+        deleted = self.client.delete(
+            f"/api/v1/ml-lab/images/{image['id']}",
+            headers=self.headers(),
+        )
+        self.assertEqual(deleted.status_code, 200)
+        self.assertEqual(MlLabImage.query.count(), 0)
+
+    @patch("app.routes.ai_model_lab_routes.requests.get")
+    def test_image_upload_rejects_invalid_file(self, get_profile):
+        get_profile.return_value = self.mock_profile()
+        project_id = self.client.post(
+            "/api/v1/ml-lab/projects",
+            json={"name": "Invalid image test"},
+            headers=self.headers(),
+        ).get_json()["project"]["id"]
+        class_id = self.client.post(
+            f"/api/v1/ml-lab/projects/{project_id}/classes",
+            json={"name": "Class A"},
+            headers=self.headers(),
+        ).get_json()["class"]["id"]
+        response = self.client.post(
+            f"/api/v1/ml-lab/projects/{project_id}/classes/{class_id}/images",
+            data={"image": (BytesIO(b"not-an-image"), "bad.png")},
+            headers=self.headers(),
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(MlLabImage.query.count(), 0)
+
+    @patch("app.routes.ai_model_lab_routes.requests.get")
+    def test_training_requires_two_classes_with_five_images_each(self, get_profile):
+        get_profile.return_value = self.mock_profile()
+        project_id = self.client.post(
+            "/api/v1/ml-lab/projects",
+            json={"name": "Training readiness"},
+            headers=self.headers(),
+        ).get_json()["project"]["id"]
+        self.client.post(
+            f"/api/v1/ml-lab/projects/{project_id}/classes",
+            json={"name": "Class A"},
+            headers=self.headers(),
+        )
+        response = self.client.post(
+            f"/api/v1/ml-lab/projects/{project_id}/train",
+            headers=self.headers(),
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("at least two classes", response.get_json()["error"])
 
 
 if __name__ == "__main__":

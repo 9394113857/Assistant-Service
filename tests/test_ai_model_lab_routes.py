@@ -1,6 +1,7 @@
 import unittest
 import os
 import tempfile
+from contextlib import nullcontext
 from unittest.mock import patch
 from io import BytesIO
 from PIL import Image
@@ -235,7 +236,7 @@ class AiModelLabRouteTests(unittest.TestCase):
             run = MlLabTrainingRun(project_id=project.id, user_id=101)
             db.session.add(run)
             db.session.commit()
-            _train(self.app, run.id, project.id, 101)
+            _train(type('CurrentContextApp', (), {'app_context': lambda self: nullcontext()})(), run.id, project.id, 101)
 
             completed = db.session.get(MlLabTrainingRun, run.id)
             self.assertEqual(completed.status, "completed")

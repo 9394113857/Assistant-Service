@@ -5,8 +5,8 @@ from pathlib import Path
 
 import joblib
 import numpy as np
-from PIL import Image
-from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
+from PIL import Image, ImageOps
+from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, log_loss
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -77,7 +77,9 @@ def _train(app, run_id, project_id, user_id):
             _set_status(run_id, progress=85, message="Evaluating and saving your model")
 
             predictions = model.predict(x_test)
+            probabilities = model.predict_proba(x_test)
             accuracy = float(accuracy_score(y_test, predictions))
+            validation_loss = float(log_loss(y_test, probabilities, labels=class_names))
             report = classification_report(
                 y_test, predictions, labels=class_names, output_dict=True, zero_division=0
             )
@@ -94,6 +96,7 @@ def _train(app, run_id, project_id, user_id):
             run.progress = 100
             run.message = "Training completed"
             run.accuracy = accuracy
+            run.loss = validation_loss
             run.model_key = model_key
             run.class_names = class_names
             run.metrics = {
@@ -130,10 +133,19 @@ def predict_image(model_key, file_stream):
     if root not in artifact_path.parents or not artifact_path.is_file():
         raise FileNotFoundError("The trained model is no longer available in this temporary session")
     import io
-    with Image.open(io.BytesIO(file_stream.read())) as image:
-        if image.format not in {"JPEG", "PNG", "WEBP"}:
+    raw = file_stream.read(8 * 1024 * 1024 + 1)
+    if not raw or len(raw) > 8 * 1024 * 1024:
+        raise ValueError("Choose a non-empty image up to 8 MB")
+    with Image.open(io.BytesIO(raw)) as source:
+        if source.format not in {"JPEG", "PNG", "WEBP"}:
             raise ValueError("Use a JPG, PNG or WEBP image")
-        image = image.convert("L").resize((32, 32), Image.Resampling.LANCZOS)
+        if source.width * source.height > 25_000_000:
+            raise ValueError("Image dimensions are too large")
+        image = ImageOps.exif_transpose(source).convert("RGB")
+        image.thumbnail((224, 224), Image.Resampling.LANCZOS)
+        canvas = Image.new("RGB", (224, 224), (255, 255, 255))
+        canvas.paste(image, ((224 - image.width) // 2, (224 - image.height) // 2))
+        image = canvas.convert("L").resize((32, 32), Image.Resampling.LANCZOS)
         values = np.asarray(image, dtype=np.float32).reshape(1, -1) / 255.0
     bundle = joblib.load(artifact_path)
     model = bundle["model"]

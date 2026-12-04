@@ -274,7 +274,7 @@ def delete_class(class_id):
     item = MlLabClass.query.filter_by(id=class_id, user_id=user_id).first()
     if item is None:
         return jsonify({"error": "Class not found"}), 404
-    project = MlLabProject.query.filter_by(id=item.project_id, user_id=user_id).first()
+    project = _owned_project(user_id, item.project_id)
     if project is None:
         return jsonify({"error": "Class not found"}), 404
 
@@ -293,10 +293,7 @@ def delete_project(project_id):
     if error:
         return error
 
-    project = MlLabProject.query.filter_by(
-        id=project_id,
-        user_id=user_id,
-    ).first()
+    project = _owned_project(user_id, project_id)
     if project is None:
         return jsonify({"error": "Project not found"}), 404
 
@@ -430,7 +427,7 @@ def get_image_thumbnail(image_id):
     if error:
         return error
     image = MlLabImage.query.filter_by(id=image_id, user_id=user_id).first()
-    if image is None:
+    if image is None or _owned_project(user_id, image.project_id) is None:
         return jsonify({"error": "Image not found"}), 404
     try:
         thumbnail = open_image(image.thumbnail_key)

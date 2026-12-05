@@ -88,6 +88,8 @@ class MlLabTrainingWorkerTests(unittest.TestCase):
             worker_id="worker-one",
         )
 
+        # _train runs in its own Flask application context/session.
+        db.session.expire_all()
         stored_run = db.session.get(MlLabTrainingRun, run_id)
         stored_project = db.session.get(MlLabProject, project_id)
         self.assertEqual(stored_run.status, "failed")

@@ -114,14 +114,15 @@ def list_objects(prefix):
     prefix = _object_key(prefix).rstrip("/")
     url = f"{base_url}/storage/v1/object/list/{quote(bucket, safe='')}"
     found = []
-    offset = 0
-    try:
+
+    def walk(folder):
+        offset = 0
         while True:
             response = requests.post(
                 url,
                 headers={**_headers(service_key), "Content-Type": "application/json"},
                 json={
-                    "prefix": prefix + "/",
+                    "prefix": folder + "/",
                     "limit": 100,
                     "offset": offset,
                     "sortBy": {"column": "name", "order": "asc"},
@@ -134,15 +135,23 @@ def list_objects(prefix):
                 break
             for row in rows:
                 name = row.get("name") if isinstance(row, dict) else None
-                if name and "/" not in name:
-                    found.append(f"{prefix}/{name}")
+                if not name or name in {".", ".."} or "/" in name:
+                    continue
+                object_path = f"{folder}/{name}"
+                # Supabase represents folders without an object id.
+                if row.get("id") is None:
+                    walk(object_path)
+                else:
+                    found.append(object_path)
             if len(rows) < 100:
                 break
             offset += len(rows)
+
+    try:
+        walk(prefix)
     except (requests.RequestException, ValueError) as exc:
         raise StorageOperationError("Could not list AI Model Lab files") from exc
     return found
-
 
 def delete_prefix(prefix):
     objects = list_objects(prefix)

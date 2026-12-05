@@ -77,11 +77,10 @@ def _active_session(user_id, create=False):
         .first()
     )
     if session and session.expires_at <= now:
-        # Expired temporary workspaces are deleted on the next authenticated
-        # workspace request, providing a fallback if browser logout never ran.
-        for project in session.projects:
-            delete_project_files(user_id, project.id)
-        db.session.delete(session)
+        # Session expiry ends authentication context only; projects belong to
+        # the durable user account and must survive.
+        session.status = "ended"
+        session.ended_at = now
         db.session.flush()
         session = None
 
@@ -127,11 +126,10 @@ def current_session():
         "projects": [
             _project_payload(project)
             for project in MlLabProject.query.filter_by(
-                session_id=session.id,
                 user_id=user_id,
             ).order_by(MlLabProject.created_at.desc()).all()
         ],
-        "retention": "temporary",
+        "retention": "permanent",
     }), 200
 
 
@@ -142,21 +140,15 @@ def list_projects():
     if error:
         return error
 
-    session = _active_session(user_id, create=False)
-    if session is None:
-        db.session.commit()
-        return jsonify({"items": [], "retention": "temporary"}), 200
-
     projects = (
         MlLabProject.query
-        .filter_by(session_id=session.id, user_id=user_id)
+        .filter_by(user_id=user_id)
         .order_by(MlLabProject.created_at.desc())
         .all()
     )
-    db.session.commit()
     return jsonify({
         "items": [_project_payload(project) for project in projects],
-        "retention": "temporary",
+        "retention": "permanent",
     }), 200
 
 
@@ -202,13 +194,8 @@ def list_classes(project_id):
     if error:
         return error
 
-    session = _active_session(user_id, create=False)
-    if session is None:
-        db.session.commit()
-        return jsonify({"items": []}), 200
-
     project = MlLabProject.query.filter_by(
-        id=project_id, user_id=user_id, session_id=session.id
+        id=project_id, user_id=user_id
     ).first()
     if project is None:
         return jsonify({"error": "Project not found"}), 404
@@ -235,13 +222,8 @@ def create_class(project_id):
     if len(name) > 60:
         return jsonify({"error": "Class name must be 60 characters or fewer"}), 400
 
-    session = _active_session(user_id, create=False)
-    if session is None:
-        db.session.commit()
-        return jsonify({"error": "Project not found"}), 404
-
     project = MlLabProject.query.filter_by(
-        id=project_id, user_id=user_id, session_id=session.id
+        id=project_id, user_id=user_id
     ).first()
     if project is None:
         return jsonify({"error": "Project not found"}), 404
@@ -300,7 +282,7 @@ def delete_project(project_id):
     delete_project_files(user_id, project.id)
     db.session.delete(project)
     db.session.commit()
-    return jsonify({"message": "Temporary project deleted"}), 200
+    return jsonify({"message": "Project deleted"}), 200
 
 
 @ai_model_lab_bp.delete("/session/current")
@@ -315,27 +297,21 @@ def end_current_session():
         status="active",
     ).all()
     now = datetime.utcnow()
-    deleted_projects = 0
     for session in sessions:
-        deleted_projects += len(session.projects)
-        for project in session.projects:
-            delete_project_files(user_id, project.id)
-        db.session.delete(session)
+        session.status = "ended"
+        session.ended_at = now
     db.session.commit()
 
     return jsonify({
-        "message": "Temporary AI Model Lab workspace cleanup completed",
-        "sessions_deleted": len(sessions),
-        "projects_deleted": deleted_projects,
+        "message": "AI Model Lab session ended; projects and files were preserved",
+        "sessions_ended": len(sessions),
+        "projects_preserved": MlLabProject.query.filter_by(user_id=user_id).count(),
     }), 200
 
 
 def _owned_project(user_id, project_id):
-    session = _active_session(user_id, create=False)
-    if session is None:
-        return None
     return MlLabProject.query.filter_by(
-        id=project_id, user_id=user_id, session_id=session.id
+        id=project_id, user_id=user_id
     ).first()
 
 

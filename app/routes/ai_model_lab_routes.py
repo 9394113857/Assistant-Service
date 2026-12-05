@@ -22,7 +22,7 @@ from app.services.ml_lab_storage import (
     delete_objects,
     delete_prefix,
 )
-from app.services.ml_lab_training import start_training, predict_image
+from app.services.ml_lab_training import predict_image
 
 ai_model_lab_bp = Blueprint("ai_model_lab", __name__)
 SESSION_TTL_HOURS = 12
@@ -552,9 +552,7 @@ def train_project(project_id):
     db.session.add(run)
     project.status = "training"
     db.session.commit()
-    from flask import current_app
-    start_training(current_app._get_current_object(), run.id, project_id, user_id)
-    return jsonify({"message": "Training started", "run_id": run.id, "status": run.status}), 202
+    return jsonify({"message": "Training queued", "run_id": run.id, "status": run.status}), 202
 
 
 @ai_model_lab_bp.get("/training-runs/<int:run_id>")

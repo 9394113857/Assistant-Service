@@ -107,3 +107,44 @@ def delete_objects(*keys):
         response.raise_for_status()
     except requests.RequestException as exc:
         raise StorageOperationError("Could not delete AI Model Lab files") from exc
+
+
+def list_objects(prefix):
+    base_url, service_key, bucket = _settings()
+    prefix = _object_key(prefix).rstrip("/")
+    url = f"{base_url}/storage/v1/object/list/{quote(bucket, safe='')}"
+    found = []
+    offset = 0
+    try:
+        while True:
+            response = requests.post(
+                url,
+                headers={**_headers(service_key), "Content-Type": "application/json"},
+                json={
+                    "prefix": prefix + "/",
+                    "limit": 100,
+                    "offset": offset,
+                    "sortBy": {"column": "name", "order": "asc"},
+                },
+                timeout=(5, 30),
+            )
+            response.raise_for_status()
+            rows = response.json()
+            if not isinstance(rows, list) or not rows:
+                break
+            for row in rows:
+                name = row.get("name") if isinstance(row, dict) else None
+                if name and "/" not in name:
+                    found.append(f"{prefix}/{name}")
+            if len(rows) < 100:
+                break
+            offset += len(rows)
+    except (requests.RequestException, ValueError) as exc:
+        raise StorageOperationError("Could not list AI Model Lab files") from exc
+    return found
+
+
+def delete_prefix(prefix):
+    objects = list_objects(prefix)
+    for start in range(0, len(objects), 100):
+        delete_objects(*objects[start:start + 100])

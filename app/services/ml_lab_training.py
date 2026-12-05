@@ -1,7 +1,7 @@
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from pathlib import Path
+from io import BytesIO
 
 import joblib
 import numpy as np
@@ -17,6 +17,7 @@ from app.models.ml_lab_image import MlLabImage
 from app.models.ml_lab_class import MlLabClass
 from app.models.ml_lab_training_run import MlLabTrainingRun
 from app.services.ml_lab_image_storage import open_image
+from app.services.ml_lab_storage import download_bytes, upload_bytes
 
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ml-lab-train")
 
@@ -85,11 +86,17 @@ def _train(app, run_id, project_id, user_id):
             )
             matrix = confusion_matrix(y_test, predictions, labels=class_names).tolist()
 
-            root = Path(os.getenv("ML_LAB_TEMP_DIR", "/tmp/ai-model-lab")).resolve()
-            artifact_dir = root / "users" / str(user_id) / "projects" / str(project_id) / "models"
-            artifact_dir.mkdir(parents=True, exist_ok=True)
             model_key = f"users/{user_id}/projects/{project_id}/models/run-{run_id}.joblib"
-            joblib.dump({"model": model, "class_names": class_names}, root / model_key)
+            artifact_buffer = BytesIO()
+            joblib.dump(
+                {"model": model, "class_names": class_names},
+                artifact_buffer,
+            )
+            upload_bytes(
+                model_key,
+                artifact_buffer.getvalue(),
+                "application/octet-stream",
+            )
 
             run = db.session.get(MlLabTrainingRun, run_id)
             run.status = "completed"
@@ -128,10 +135,6 @@ def start_training(app, run_id, project_id, user_id):
 
 
 def predict_image(model_key, file_stream):
-    root = Path(os.getenv("ML_LAB_TEMP_DIR", "/tmp/ai-model-lab")).resolve()
-    artifact_path = (root / model_key).resolve()
-    if root not in artifact_path.parents or not artifact_path.is_file():
-        raise FileNotFoundError("The trained model is no longer available in this temporary session")
     import io
     raw = file_stream.read(8 * 1024 * 1024 + 1)
     if not raw or len(raw) > 8 * 1024 * 1024:
@@ -147,7 +150,8 @@ def predict_image(model_key, file_stream):
         canvas.paste(image, ((224 - image.width) // 2, (224 - image.height) // 2))
         image = canvas.convert("L").resize((32, 32), Image.Resampling.LANCZOS)
         values = np.asarray(image, dtype=np.float32).reshape(1, -1) / 255.0
-    bundle = joblib.load(artifact_path)
+    bundle_bytes = download_bytes(model_key)
+    bundle = joblib.load(BytesIO(bundle_bytes))
     model = bundle["model"]
     probabilities = model.predict_proba(values)[0]
     ranked = sorted(

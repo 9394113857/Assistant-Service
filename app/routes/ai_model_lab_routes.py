@@ -262,8 +262,11 @@ def delete_class(class_id):
         return jsonify({"error": "Class not found"}), 404
 
     images = MlLabImage.query.filter_by(class_id=item.id, user_id=user_id).all()
-    for image in images:
-        delete_image_files(image.storage_key, image.thumbnail_key)
+    try:
+        for image in images:
+            delete_image_files(image.storage_key, image.thumbnail_key)
+    except (StorageConfigurationError, StorageOperationError):
+        return jsonify({"error": "Class images could not be deleted from private storage"}), 503
     db.session.delete(item)
     db.session.commit()
     return jsonify({"message": "Class deleted"}), 200
@@ -532,4 +535,6 @@ def predict_project_image(project_id):
         prediction = predict_image(run.model_key, upload.stream)
     except (ValueError, OSError, FileNotFoundError) as exc:
         return jsonify({"error": str(exc)}), 400
+    except (StorageConfigurationError, StorageOperationError):
+        return jsonify({"error": "Private model storage is temporarily unavailable"}), 503
     return jsonify(prediction), 200

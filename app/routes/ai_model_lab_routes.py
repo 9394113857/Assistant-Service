@@ -555,16 +555,26 @@ def train_project(project_id):
     return jsonify({"message": "Training queued", "run_id": run.id, "status": run.status}), 202
 
 
-@ai_model_lab_bp.get("/training-runs/<int:run_id>")
+@ai_model_lab_bp.get("/projects/<int:project_id>/training-runs/latest")
 @jwt_required()
-def get_training_run(run_id):
+def get_latest_project_training_run(project_id):
     user_id, error = _authenticated_user()
     if error:
         return error
-    run = MlLabTrainingRun.query.filter_by(id=run_id, user_id=user_id).first()
-    if run is None or _owned_project(user_id, run.project_id) is None:
-        return jsonify({"error": "Training run not found"}), 404
-    return jsonify({
+    project = _owned_project(user_id, project_id)
+    if project is None:
+        return jsonify({"error": "Project not found"}), 404
+    run = (
+        MlLabTrainingRun.query
+        .filter_by(project_id=project_id, user_id=user_id)
+        .order_by(MlLabTrainingRun.created_at.desc(), MlLabTrainingRun.id.desc())
+        .first()
+    )
+    return jsonify({"run": _training_run_payload(run) if run else None}), 200
+
+
+def _training_run_payload(run):
+    return {
         "id": run.id,
         "project_id": run.project_id,
         "status": run.status,
@@ -577,7 +587,19 @@ def get_training_run(run_id):
         "error": run.error,
         "created_at": run.created_at.isoformat(),
         "completed_at": run.completed_at.isoformat() if run.completed_at else None,
-    }), 200
+    }
+
+
+@ai_model_lab_bp.get("/training-runs/<int:run_id>")
+@jwt_required()
+def get_training_run(run_id):
+    user_id, error = _authenticated_user()
+    if error:
+        return error
+    run = MlLabTrainingRun.query.filter_by(id=run_id, user_id=user_id).first()
+    if run is None or _owned_project(user_id, run.project_id) is None:
+        return jsonify({"error": "Training run not found"}), 404
+    return jsonify(_training_run_payload(run)), 200
 
 
 @ai_model_lab_bp.post("/projects/<int:project_id>/predict")

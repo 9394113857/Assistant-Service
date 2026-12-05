@@ -38,6 +38,22 @@ users/{user_id}/projects/{project_id}/
 Object keys are stored in the database. The bucket is private, and no service-role
 credential or signed storage URL is returned by the API.
 
+## Deletion consistency
+
+Database deletion and private-object cleanup are coordinated through the
+`ml_lab_storage_deletions` table:
+
+- The project/class/image metadata deletion and cleanup request are committed in
+  one database transaction.
+- Private Storage objects are deleted only after that transaction commits.
+- If Storage is unavailable, the cleanup row remains `pending` and records
+  its attempt count and last error.
+- Pending cleanup is retried when the authenticated workspace or project list is
+  loaded. The API returns HTTP 202 and `storage_cleanup: pending` when the
+  metadata is deleted but object cleanup still needs retrying.
+- A scheduled worker/cron retry can be added later for guaranteed background
+  cleanup even when the user does not revisit the workspace.
+
 ## Operational notes
 
 - Storage calls fail closed when the backend credentials are missing.

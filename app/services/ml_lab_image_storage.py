@@ -221,8 +221,8 @@ def _fetch_public_https_resource(url, accept, max_bytes, deadline):
             pool.close()
 
 
-def fetch_and_process_image_url(url, user_id, project_id):
-    """Import a direct image URL or extract a safe image from a public webpage."""
+def fetch_image_bytes_from_url(url):
+    """Fetch a direct image or extract one from a public webpage without storing it."""
     deadline = time.monotonic() + MAX_IMAGE_FETCH_SECONDS
     raw, content_type, parsed = _fetch_public_https_resource(
         url,
@@ -230,7 +230,6 @@ def fetch_and_process_image_url(url, user_id, project_id):
         MAX_UPLOAD_BYTES,
         deadline,
     )
-    image_url = url
     filename_url = parsed
 
     if content_type in {"text/html", "application/xhtml+xml"}:
@@ -271,7 +270,6 @@ def fetch_and_process_image_url(url, user_id, project_id):
                         "The webpage image is not a supported JPG, PNG or WEBP file"
                     )
                 raw = image_raw
-                image_url = candidate
                 filename_url = image_parsed
                 break
             except ImageValidationError as exc:
@@ -291,9 +289,15 @@ def fetch_and_process_image_url(url, user_id, project_id):
             "Use a public HTTPS page or JPG, PNG or WEBP image."
         )
 
-    processed = process_and_store_image(io.BytesIO(raw), user_id, project_id)
     filename = unquote(filename_url.path.rsplit("/", 1)[-1]) or "web-image"
-    return processed, filename[:255]
+    return raw, filename[:255]
+
+
+def fetch_and_process_image_url(url, user_id, project_id):
+    """Import a direct image URL or extract a safe image from a public webpage."""
+    raw, filename = fetch_image_bytes_from_url(url)
+    processed = process_and_store_image(io.BytesIO(raw), user_id, project_id)
+    return processed, filename
 
 def open_image(key):
     raw = download_bytes(key)

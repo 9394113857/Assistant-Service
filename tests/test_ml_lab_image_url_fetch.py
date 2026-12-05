@@ -26,7 +26,7 @@ class ImageUrlFetchTests(unittest.TestCase):
         response.stream.return_value = [b"data"]
         pool = pool_factory.return_value
         pool.urlopen.return_value = response
-        process_image.return_value = {"width": 224}, "image"
+        process_image.return_value = {"width": 224}
 
         result, filename = fetch_and_process_image_url(
             "https://images.example.com/catalog/phone.jpg?size=large",

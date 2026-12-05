@@ -12,6 +12,8 @@ from app.models.ml_lab_class import MlLabClass
 from app.models.ml_lab_session import MlLabSession
 from app.models.ml_lab_image import MlLabImage
 from app.models.ml_lab_training_run import MlLabTrainingRun
+from app.models.ml_lab_storage_deletion import MlLabStorageDeletion
+from app.services.ml_lab_storage import StorageOperationError
 from app.services.ml_lab_image_storage import process_and_store_image
 from app.services.ml_lab_training import _train, predict_image
 from flask_jwt_extended import create_access_token
@@ -341,6 +343,61 @@ class AiModelLabRouteTests(unittest.TestCase):
         )
         self.assertEqual(deleted.status_code, 200)
         self.assertEqual(MlLabImage.query.count(), 0)
+
+
+    @patch("app.routes.ai_model_lab_routes.requests.get")
+    def test_image_delete_commits_database_and_retries_storage_cleanup(self, get_profile):
+        get_profile.return_value = self.mock_profile()
+        project_id = self.client.post(
+            "/api/v1/ml-lab/projects",
+            json={"name": "Deletion consistency"},
+            headers=self.headers(),
+        ).get_json()["project"]["id"]
+        class_id = self.client.post(
+            f"/api/v1/ml-lab/projects/{project_id}/classes",
+            json={"name": "Class A"},
+            headers=self.headers(),
+        ).get_json()["class"]["id"]
+        image = MlLabImage(
+            project_id=project_id,
+            class_id=class_id,
+            user_id=101,
+            storage_key="users/101/projects/1/images/sample.jpg",
+            thumbnail_key="users/101/projects/1/thumbnails/sample.jpg",
+            original_filename="sample.jpg",
+            width=224,
+            height=224,
+            file_size=100,
+        )
+        db.session.add(image)
+        db.session.commit()
+
+        with patch(
+            "app.routes.ai_model_lab_routes.delete_objects",
+            side_effect=StorageOperationError("storage temporarily unavailable"),
+        ):
+            deleted = self.client.delete(
+                f"/api/v1/ml-lab/images/{image.id}",
+                headers=self.headers(),
+            )
+
+        self.assertEqual(deleted.status_code, 202)
+        self.assertEqual(MlLabImage.query.count(), 0)
+        queued = MlLabStorageDeletion.query.one()
+        self.assertEqual(queued.status, "pending")
+        self.assertEqual(queued.attempts, 1)
+
+        with patch(
+            "app.routes.ai_model_lab_routes.delete_objects",
+            side_effect=self.fake_delete,
+        ):
+            listed = self.client.get(
+                "/api/v1/ml-lab/projects",
+                headers=self.headers(),
+            )
+
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual(MlLabStorageDeletion.query.one().status, "completed")
 
     @patch("app.routes.ai_model_lab_routes.requests.get")
     def test_image_upload_rejects_invalid_file(self, get_profile):

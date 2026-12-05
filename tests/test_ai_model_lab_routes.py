@@ -244,6 +244,51 @@ class AiModelLabRouteTests(unittest.TestCase):
         self.assertEqual(MlLabClass.query.count(), 0)
 
 
+    @patch("app.routes.ai_model_lab_routes.requests.get")
+    def test_user_can_restore_latest_training_run_for_project(self, get_profile):
+        get_profile.return_value = self.mock_profile()
+        created = self.client.post(
+            "/api/v1/ml-lab/projects",
+            json={"name": "Restore training state"},
+            headers=self.headers(),
+        )
+        project_id = created.get_json()["project"]["id"]
+        run = MlLabTrainingRun(
+            project_id=project_id,
+            user_id=101,
+            status="running",
+            progress=55,
+            message="Training the image classifier",
+        )
+        db.session.add(run)
+        db.session.commit()
+
+        response = self.client.get(
+            f"/api/v1/ml-lab/projects/{project_id}/training-runs/latest",
+            headers=self.headers(),
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()["run"]
+        self.assertEqual(payload["id"], run.id)
+        self.assertEqual(payload["status"], "running")
+        self.assertEqual(payload["progress"], 55)
+
+    @patch("app.routes.ai_model_lab_routes.requests.get")
+    def test_latest_training_run_is_scoped_to_project_owner(self, get_profile):
+        get_profile.return_value = self.mock_profile(user_id=101)
+        session = MlLabSession(user_id=202, expires_at=__import__("datetime").datetime.utcnow())
+        db.session.add(session)
+        db.session.flush()
+        project = MlLabProject(session_id=session.id, user_id=202, name="Other user's project")
+        db.session.add(project)
+        db.session.commit()
+
+        response = self.client.get(
+            f"/api/v1/ml-lab/projects/{project.id}/training-runs/latest",
+            headers=self.headers(identity="101"),
+        )
+        self.assertEqual(response.status_code, 404)
+
     def test_real_training_creates_metrics_and_predicts_unseen_image(self):
         session = MlLabSession(user_id=101, expires_at=__import__("datetime").datetime.utcnow())
         db.session.add(session)

@@ -102,6 +102,10 @@ def create_app(testing: bool = False):
     app.register_blueprint(assistant_bp, url_prefix="/api/v1/assistant")
     app.register_blueprint(ai_model_lab_bp, url_prefix="/api/v1/ml-lab")
 
+    # Start the DB-backed training poller only outside test mode.
+    from .services.ml_lab_training_worker import start_training_worker
+    start_training_worker(app)
+
     # --------------------------
     # Build metadata and Health Check
     # --------------------------

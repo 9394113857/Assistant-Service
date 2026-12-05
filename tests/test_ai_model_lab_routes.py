@@ -1,6 +1,4 @@
 import unittest
-import os
-import tempfile
 from contextlib import nullcontext
 from unittest.mock import patch
 from io import BytesIO
@@ -14,6 +12,8 @@ from app.models.ml_lab_class import MlLabClass
 from app.models.ml_lab_session import MlLabSession
 from app.models.ml_lab_image import MlLabImage
 from app.models.ml_lab_training_run import MlLabTrainingRun
+from app.models.ml_lab_storage_deletion import MlLabStorageDeletion
+from app.services.ml_lab_storage import StorageOperationError
 from app.services.ml_lab_image_storage import process_and_store_image
 from app.services.ml_lab_training import _train, predict_image
 from flask_jwt_extended import create_access_token
@@ -26,11 +26,45 @@ class AiModelLabRouteTests(unittest.TestCase):
         self.context.push()
         db.create_all()
         self.client = self.app.test_client()
+        self.storage_objects = {}
+        self.storage_patches = [
+            patch("app.services.ml_lab_image_storage.upload_bytes", side_effect=self.fake_upload),
+            patch("app.services.ml_lab_image_storage.download_bytes", side_effect=self.fake_download),
+            patch("app.services.ml_lab_image_storage.delete_objects", side_effect=self.fake_delete),
+            patch("app.services.ml_lab_image_storage.delete_prefix", side_effect=self.fake_delete_prefix),
+            patch("app.services.ml_lab_storage.upload_bytes", side_effect=self.fake_upload),
+            patch("app.services.ml_lab_storage.download_bytes", side_effect=self.fake_download),
+            patch("app.services.ml_lab_training.upload_bytes", side_effect=self.fake_upload),
+            patch("app.services.ml_lab_training.download_bytes", side_effect=self.fake_download),
+        ]
+        for storage_patch in self.storage_patches:
+            storage_patch.start()
 
     def tearDown(self):
+        for storage_patch in self.storage_patches:
+            storage_patch.stop()
         db.session.remove()
         db.drop_all()
         self.context.pop()
+
+
+    def fake_upload(self, key, content, content_type="application/octet-stream"):
+        self.storage_objects[key] = bytes(content)
+        return key
+
+    def fake_download(self, key):
+        if key not in self.storage_objects:
+            raise FileNotFoundError(key)
+        return self.storage_objects[key]
+
+    def fake_delete(self, *keys):
+        for key in keys:
+            self.storage_objects.pop(key, None)
+
+    def fake_delete_prefix(self, prefix):
+        for key in list(self.storage_objects):
+            if key.startswith(prefix.rstrip("/") + "/"):
+                self.storage_objects.pop(key, None)
 
     def png_upload(self, filename="sample.png", size=(640, 320)):
         image = Image.new("RGB", size, (120, 40, 200))
@@ -57,7 +91,7 @@ class AiModelLabRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
 
     @patch("app.routes.ai_model_lab_routes.requests.get")
-    def test_workspace_creates_temporary_session(self, get_profile):
+    def test_workspace_creates_session_with_permanent_projects(self, get_profile):
         get_profile.return_value = self.mock_profile()
         response = self.client.get(
             "/api/v1/ml-lab/session/current",
@@ -65,7 +99,7 @@ class AiModelLabRouteTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
         payload = response.get_json()
-        self.assertEqual(payload["retention"], "temporary")
+        self.assertEqual(payload["retention"], "permanent")
         self.assertEqual(payload["projects"], [])
         self.assertEqual(MlLabSession.query.count(), 1)
 
@@ -113,16 +147,17 @@ class AiModelLabRouteTests(unittest.TestCase):
         self.assertEqual(MlLabProject.query.count(), 1)
 
     @patch("app.routes.ai_model_lab_routes.requests.get")
-    def test_logout_cleanup_deletes_only_current_users_workspace(self, get_profile):
+    def test_logout_ends_session_but_preserves_user_projects(self, get_profile):
         get_profile.return_value = self.mock_profile()
         session = MlLabSession(user_id=101, expires_at=__import__("datetime").datetime.utcnow())
         db.session.add(session)
         db.session.flush()
-        db.session.add(MlLabProject(
+        project = MlLabProject(
             session_id=session.id,
             user_id=101,
-            name="Temporary project",
-        ))
+            name="Durable project",
+        )
+        db.session.add(project)
         db.session.commit()
 
         response = self.client.delete(
@@ -130,8 +165,16 @@ class AiModelLabRouteTests(unittest.TestCase):
             headers=self.headers(),
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(MlLabSession.query.count(), 0)
-        self.assertEqual(MlLabProject.query.count(), 0)
+        self.assertEqual(MlLabSession.query.count(), 1)
+        self.assertEqual(MlLabSession.query.first().status, "ended")
+        self.assertEqual(MlLabProject.query.count(), 1)
+
+        listed = self.client.get(
+            "/api/v1/ml-lab/projects",
+            headers=self.headers(),
+        )
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual([item["name"] for item in listed.get_json()["items"]], ["Durable project"])
 
     @patch("app.routes.ai_model_lab_routes.requests.get")
     def test_seller_role_is_rejected(self, get_profile):
@@ -183,7 +226,7 @@ class AiModelLabRouteTests(unittest.TestCase):
         self.assertEqual(MlLabClass.query.count(), 0)
 
     @patch("app.routes.ai_model_lab_routes.requests.get")
-    def test_classes_are_scoped_to_the_current_temporary_session(self, get_profile):
+    def test_classes_are_scoped_to_the_authenticated_account(self, get_profile):
         get_profile.return_value = self.mock_profile()
         session = MlLabSession(user_id=101, expires_at=__import__("datetime").datetime.utcnow())
         db.session.add(session)
@@ -201,57 +244,101 @@ class AiModelLabRouteTests(unittest.TestCase):
         self.assertEqual(MlLabClass.query.count(), 0)
 
 
+    @patch("app.routes.ai_model_lab_routes.requests.get")
+    def test_user_can_restore_latest_training_run_for_project(self, get_profile):
+        get_profile.return_value = self.mock_profile()
+        created = self.client.post(
+            "/api/v1/ml-lab/projects",
+            json={"name": "Restore training state"},
+            headers=self.headers(),
+        )
+        project_id = created.get_json()["project"]["id"]
+        run = MlLabTrainingRun(
+            project_id=project_id,
+            user_id=101,
+            status="running",
+            progress=55,
+            message="Training the image classifier",
+        )
+        db.session.add(run)
+        db.session.commit()
+
+        response = self.client.get(
+            f"/api/v1/ml-lab/projects/{project_id}/training-runs/latest",
+            headers=self.headers(),
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()["run"]
+        self.assertEqual(payload["id"], run.id)
+        self.assertEqual(payload["status"], "running")
+        self.assertEqual(payload["progress"], 55)
+
+    @patch("app.routes.ai_model_lab_routes.requests.get")
+    def test_latest_training_run_is_scoped_to_project_owner(self, get_profile):
+        get_profile.return_value = self.mock_profile(user_id=101)
+        session = MlLabSession(user_id=202, expires_at=__import__("datetime").datetime.utcnow())
+        db.session.add(session)
+        db.session.flush()
+        project = MlLabProject(session_id=session.id, user_id=202, name="Other user's project")
+        db.session.add(project)
+        db.session.commit()
+
+        response = self.client.get(
+            f"/api/v1/ml-lab/projects/{project.id}/training-runs/latest",
+            headers=self.headers(identity="101"),
+        )
+        self.assertEqual(response.status_code, 404)
+
     def test_real_training_creates_metrics_and_predicts_unseen_image(self):
-        with tempfile.TemporaryDirectory() as storage_dir, patch.dict(os.environ, {"ML_LAB_TEMP_DIR": storage_dir}):
-            session = MlLabSession(user_id=101, expires_at=__import__("datetime").datetime.utcnow())
-            db.session.add(session)
-            db.session.flush()
-            project = MlLabProject(session_id=session.id, user_id=101, name="Train test")
-            db.session.add(project)
-            db.session.flush()
-            class_a = MlLabClass(project_id=project.id, user_id=101, name="Dark")
-            class_b = MlLabClass(project_id=project.id, user_id=101, name="Bright")
-            db.session.add_all([class_a, class_b])
-            db.session.flush()
+        session = MlLabSession(user_id=101, expires_at=__import__("datetime").datetime.utcnow())
+        db.session.add(session)
+        db.session.flush()
+        project = MlLabProject(session_id=session.id, user_id=101, name="Train test")
+        db.session.add(project)
+        db.session.flush()
+        class_a = MlLabClass(project_id=project.id, user_id=101, name="Dark")
+        class_b = MlLabClass(project_id=project.id, user_id=101, name="Bright")
+        db.session.add_all([class_a, class_b])
+        db.session.flush()
 
-            for item, color in [(class_a, (0, 0, 0)), (class_b, (255, 255, 255))]:
-                for index in range(5):
-                    image = Image.new("RGB", (96 + index, 80), color)
-                    output = BytesIO()
-                    image.save(output, format="PNG")
-                    output.seek(0)
-                    stored = process_and_store_image(output, 101, project.id)
-                    db.session.add(MlLabImage(
-                        project_id=project.id,
-                        class_id=item.id,
-                        user_id=101,
-                        storage_key=stored["storage_key"],
-                        thumbnail_key=stored["thumbnail_key"],
-                        original_filename=f"{item.name}-{index}.png",
-                        width=stored["width"],
-                        height=stored["height"],
-                        file_size=stored["file_size"],
-                    ))
+        for item, color in [(class_a, (0, 0, 0)), (class_b, (255, 255, 255))]:
+            for index in range(5):
+                image = Image.new("RGB", (96 + index, 80), color)
+                output = BytesIO()
+                image.save(output, format="PNG")
+                output.seek(0)
+                stored = process_and_store_image(output, 101, project.id)
+                db.session.add(MlLabImage(
+                    project_id=project.id,
+                    class_id=item.id,
+                    user_id=101,
+                    storage_key=stored["storage_key"],
+                    thumbnail_key=stored["thumbnail_key"],
+                    original_filename=f"{item.name}-{index}.png",
+                    width=stored["width"],
+                    height=stored["height"],
+                    file_size=stored["file_size"],
+                ))
 
-            run = MlLabTrainingRun(project_id=project.id, user_id=101)
-            db.session.add(run)
-            db.session.commit()
-            _train(type('CurrentContextApp', (), {'app_context': lambda self: nullcontext()})(), run.id, project.id, 101)
+        run = MlLabTrainingRun(project_id=project.id, user_id=101)
+        db.session.add(run)
+        db.session.commit()
+        _train(type('CurrentContextApp', (), {'app_context': lambda self: nullcontext()})(), run.id, project.id, 101)
 
-            completed = db.session.get(MlLabTrainingRun, run.id)
-            self.assertEqual(completed.status, "completed")
-            self.assertIsNotNone(completed.accuracy)
-            self.assertIsNotNone(completed.loss)
-            self.assertEqual(completed.metrics["total_images"], 10)
+        completed = db.session.get(MlLabTrainingRun, run.id)
+        self.assertEqual(completed.status, "completed")
+        self.assertIsNotNone(completed.accuracy)
+        self.assertIsNotNone(completed.loss)
+        self.assertEqual(completed.metrics["total_images"], 10)
 
-            test_image = Image.new("RGB", (100, 90), (0, 0, 0))
-            test_output = BytesIO()
-            test_image.save(test_output, format="PNG")
-            test_output.seek(0)
-            result = predict_image(completed.model_key, test_output)
-            self.assertEqual(result["predicted_class"], "Dark")
-            self.assertGreaterEqual(result["confidence"], 0.0)
-            self.assertLessEqual(result["confidence"], 1.0)
+        test_image = Image.new("RGB", (100, 90), (0, 0, 0))
+        test_output = BytesIO()
+        test_image.save(test_output, format="PNG")
+        test_output.seek(0)
+        result = predict_image(completed.model_key, test_output)
+        self.assertEqual(result["predicted_class"], "Dark")
+        self.assertGreaterEqual(result["confidence"], 0.0)
+        self.assertLessEqual(result["confidence"], 1.0)
 
     @patch("app.routes.ai_model_lab_routes.requests.get")
     def test_image_upload_is_normalized_and_user_can_manage_dataset(self, get_profile):
@@ -295,12 +382,72 @@ class AiModelLabRouteTests(unittest.TestCase):
         self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.mimetype, "image/jpeg")
 
-        deleted = self.client.delete(
-            f"/api/v1/ml-lab/images/{image['id']}",
-            headers=self.headers(),
-        )
+        with patch(
+            "app.routes.ai_model_lab_routes.delete_objects",
+            side_effect=self.fake_delete,
+        ):
+            deleted = self.client.delete(
+                f"/api/v1/ml-lab/images/{image['id']}",
+                headers=self.headers(),
+            )
         self.assertEqual(deleted.status_code, 200)
+        self.assertEqual(deleted.get_json()["storage_cleanup"], "completed")
         self.assertEqual(MlLabImage.query.count(), 0)
+
+
+    @patch("app.routes.ai_model_lab_routes.requests.get")
+    def test_image_delete_commits_database_and_retries_storage_cleanup(self, get_profile):
+        get_profile.return_value = self.mock_profile()
+        project_id = self.client.post(
+            "/api/v1/ml-lab/projects",
+            json={"name": "Deletion consistency"},
+            headers=self.headers(),
+        ).get_json()["project"]["id"]
+        class_id = self.client.post(
+            f"/api/v1/ml-lab/projects/{project_id}/classes",
+            json={"name": "Class A"},
+            headers=self.headers(),
+        ).get_json()["class"]["id"]
+        image = MlLabImage(
+            project_id=project_id,
+            class_id=class_id,
+            user_id=101,
+            storage_key="users/101/projects/1/images/sample.jpg",
+            thumbnail_key="users/101/projects/1/thumbnails/sample.jpg",
+            original_filename="sample.jpg",
+            width=224,
+            height=224,
+            file_size=100,
+        )
+        db.session.add(image)
+        db.session.commit()
+
+        with patch(
+            "app.routes.ai_model_lab_routes.delete_objects",
+            side_effect=StorageOperationError("storage temporarily unavailable"),
+        ):
+            deleted = self.client.delete(
+                f"/api/v1/ml-lab/images/{image.id}",
+                headers=self.headers(),
+            )
+
+        self.assertEqual(deleted.status_code, 202)
+        self.assertEqual(MlLabImage.query.count(), 0)
+        queued = MlLabStorageDeletion.query.one()
+        self.assertEqual(queued.status, "pending")
+        self.assertEqual(queued.attempts, 1)
+
+        with patch(
+            "app.routes.ai_model_lab_routes.delete_objects",
+            side_effect=self.fake_delete,
+        ):
+            listed = self.client.get(
+                "/api/v1/ml-lab/projects",
+                headers=self.headers(),
+            )
+
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual(MlLabStorageDeletion.query.one().status, "completed")
 
     @patch("app.routes.ai_model_lab_routes.requests.get")
     def test_image_upload_rejects_invalid_file(self, get_profile):

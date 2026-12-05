@@ -20,7 +20,7 @@ from .models.ml_lab_image import MlLabImage
 from .models.ml_lab_training_run import MlLabTrainingRun
 
 
-def create_app(testing: bool = False):
+def create_app(testing: bool = False, database_url: str | None = None):
     app = Flask(__name__)
 
     # --------------------------
@@ -36,6 +36,11 @@ def create_app(testing: bool = False):
         app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///:memory:"
         app.config["SECRET_KEY"] = "test-secret"
         app.config["JWT_SECRET_KEY"] = "test-jwt-secret"
+
+    # Allow isolated PostgreSQL integration tests while preserving the
+    # in-memory SQLite default for the regular unit-test suite.
+    if database_url:
+        app.config["SQLALCHEMY_DATABASE_URI"] = database_url
 
     # --------------------------
     # Extensions
@@ -101,6 +106,10 @@ def create_app(testing: bool = False):
     from .routes.ai_model_lab_routes import ai_model_lab_bp
     app.register_blueprint(assistant_bp, url_prefix="/api/v1/assistant")
     app.register_blueprint(ai_model_lab_bp, url_prefix="/api/v1/ml-lab")
+
+    # Start the DB-backed training poller only outside test mode.
+    from .services.ml_lab_training_worker import start_training_worker
+    start_training_worker(app)
 
     # --------------------------
     # Build metadata and Health Check

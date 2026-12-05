@@ -14,8 +14,15 @@ from app.models.ml_lab_class import MlLabClass
 from app.models.ml_lab_session import MlLabSession
 from app.models.ml_lab_image import MlLabImage
 from app.models.ml_lab_training_run import MlLabTrainingRun
+from app.models.ml_lab_storage_deletion import MlLabStorageDeletion
 from app.services.ml_lab_image_storage import process_and_store_image, open_image, delete_image_files, delete_project_files, ImageValidationError
-from app.services.ml_lab_training import start_training, predict_image
+from app.services.ml_lab_storage import (
+    StorageConfigurationError,
+    StorageOperationError,
+    delete_objects,
+    delete_prefix,
+)
+from app.services.ml_lab_training import predict_image
 
 ai_model_lab_bp = Blueprint("ai_model_lab", __name__)
 SESSION_TTL_HOURS = 12
@@ -77,11 +84,10 @@ def _active_session(user_id, create=False):
         .first()
     )
     if session and session.expires_at <= now:
-        # Expired temporary workspaces are deleted on the next authenticated
-        # workspace request, providing a fallback if browser logout never ran.
-        for project in session.projects:
-            delete_project_files(user_id, project.id)
-        db.session.delete(session)
+        # Session expiry ends authentication context only; projects belong to
+        # the durable user account and must survive.
+        session.status = "ended"
+        session.ended_at = now
         db.session.flush()
         session = None
 
@@ -95,6 +101,51 @@ def _active_session(user_id, create=False):
         db.session.flush()
 
     return session
+
+
+
+def _process_storage_deletion(deletion_id):
+    """Attempt queued private-object cleanup; failed jobs remain retryable."""
+    deletion = db.session.get(MlLabStorageDeletion, deletion_id)
+    if deletion is None or deletion.status == "completed":
+        return True
+    try:
+        if deletion.storage_prefix:
+            delete_prefix(deletion.storage_prefix)
+        elif deletion.object_keys:
+            delete_objects(*deletion.object_keys)
+        deletion.status = "completed"
+        deletion.processed_at = datetime.utcnow()
+        deletion.last_error = None
+        db.session.commit()
+        return True
+    except (StorageConfigurationError, StorageOperationError) as exc:
+        deletion.attempts += 1
+        deletion.last_error = str(exc)[:1000]
+        db.session.commit()
+        return False
+
+
+def _queue_storage_deletion(object_keys=None, storage_prefix=None):
+    deletion = MlLabStorageDeletion(
+        object_keys=object_keys or [],
+        storage_prefix=storage_prefix,
+        status="pending",
+    )
+    db.session.add(deletion)
+    return deletion
+
+def _retry_pending_storage_deletions(limit=10):
+    pending = (
+        MlLabStorageDeletion.query
+        .filter_by(status="pending")
+        .order_by(MlLabStorageDeletion.created_at.asc())
+        .limit(limit)
+        .all()
+    )
+    for deletion in pending:
+        _process_storage_deletion(deletion.id)
+
 
 
 def _project_payload(project):
@@ -118,6 +169,7 @@ def current_session():
 
     session = _active_session(user_id, create=True)
     db.session.commit()
+    _retry_pending_storage_deletions()
     return jsonify({
         "session": {
             "id": session.id,
@@ -127,11 +179,10 @@ def current_session():
         "projects": [
             _project_payload(project)
             for project in MlLabProject.query.filter_by(
-                session_id=session.id,
                 user_id=user_id,
             ).order_by(MlLabProject.created_at.desc()).all()
         ],
-        "retention": "temporary",
+        "retention": "permanent",
     }), 200
 
 
@@ -142,21 +193,16 @@ def list_projects():
     if error:
         return error
 
-    session = _active_session(user_id, create=False)
-    if session is None:
-        db.session.commit()
-        return jsonify({"items": [], "retention": "temporary"}), 200
-
+    _retry_pending_storage_deletions()
     projects = (
         MlLabProject.query
-        .filter_by(session_id=session.id, user_id=user_id)
+        .filter_by(user_id=user_id)
         .order_by(MlLabProject.created_at.desc())
         .all()
     )
-    db.session.commit()
     return jsonify({
         "items": [_project_payload(project) for project in projects],
-        "retention": "temporary",
+        "retention": "permanent",
     }), 200
 
 
@@ -202,13 +248,8 @@ def list_classes(project_id):
     if error:
         return error
 
-    session = _active_session(user_id, create=False)
-    if session is None:
-        db.session.commit()
-        return jsonify({"items": []}), 200
-
     project = MlLabProject.query.filter_by(
-        id=project_id, user_id=user_id, session_id=session.id
+        id=project_id, user_id=user_id
     ).first()
     if project is None:
         return jsonify({"error": "Project not found"}), 404
@@ -235,13 +276,8 @@ def create_class(project_id):
     if len(name) > 60:
         return jsonify({"error": "Class name must be 60 characters or fewer"}), 400
 
-    session = _active_session(user_id, create=False)
-    if session is None:
-        db.session.commit()
-        return jsonify({"error": "Project not found"}), 404
-
     project = MlLabProject.query.filter_by(
-        id=project_id, user_id=user_id, session_id=session.id
+        id=project_id, user_id=user_id
     ).first()
     if project is None:
         return jsonify({"error": "Project not found"}), 404
@@ -279,11 +315,21 @@ def delete_class(class_id):
         return jsonify({"error": "Class not found"}), 404
 
     images = MlLabImage.query.filter_by(class_id=item.id, user_id=user_id).all()
-    for image in images:
-        delete_image_files(image.storage_key, image.thumbnail_key)
+    keys = [
+        key
+        for image in images
+        for key in (image.storage_key, image.thumbnail_key)
+        if key
+    ]
+    deletion = _queue_storage_deletion(object_keys=keys)
     db.session.delete(item)
     db.session.commit()
-    return jsonify({"message": "Class deleted"}), 200
+
+    cleaned = _process_storage_deletion(deletion.id)
+    return jsonify({
+        "message": "Class deleted" if cleaned else "Class deleted; private file cleanup is queued for retry",
+        "storage_cleanup": "completed" if cleaned else "pending",
+    }), 200 if cleaned else 202
 
 
 @ai_model_lab_bp.delete("/projects/<int:project_id>")
@@ -297,10 +343,17 @@ def delete_project(project_id):
     if project is None:
         return jsonify({"error": "Project not found"}), 404
 
-    delete_project_files(user_id, project.id)
+    deletion = _queue_storage_deletion(
+        storage_prefix=f"users/{user_id}/projects/{project.id}"
+    )
     db.session.delete(project)
     db.session.commit()
-    return jsonify({"message": "Temporary project deleted"}), 200
+
+    cleaned = _process_storage_deletion(deletion.id)
+    return jsonify({
+        "message": "Project deleted" if cleaned else "Project deleted; private file cleanup is queued for retry",
+        "storage_cleanup": "completed" if cleaned else "pending",
+    }), 200 if cleaned else 202
 
 
 @ai_model_lab_bp.delete("/session/current")
@@ -315,27 +368,21 @@ def end_current_session():
         status="active",
     ).all()
     now = datetime.utcnow()
-    deleted_projects = 0
     for session in sessions:
-        deleted_projects += len(session.projects)
-        for project in session.projects:
-            delete_project_files(user_id, project.id)
-        db.session.delete(session)
+        session.status = "ended"
+        session.ended_at = now
     db.session.commit()
 
     return jsonify({
-        "message": "Temporary AI Model Lab workspace cleanup completed",
-        "sessions_deleted": len(sessions),
-        "projects_deleted": deleted_projects,
+        "message": "AI Model Lab session ended; projects and files were preserved",
+        "sessions_ended": len(sessions),
+        "projects_preserved": MlLabProject.query.filter_by(user_id=user_id).count(),
     }), 200
 
 
 def _owned_project(user_id, project_id):
-    session = _active_session(user_id, create=False)
-    if session is None:
-        return None
     return MlLabProject.query.filter_by(
-        id=project_id, user_id=user_id, session_id=session.id
+        id=project_id, user_id=user_id
     ).first()
 
 
@@ -364,6 +411,8 @@ def upload_class_image(project_id, class_id):
         processed = process_and_store_image(upload.stream, user_id, project_id)
     except ImageValidationError as exc:
         return jsonify({"error": str(exc)}), 400
+    except (StorageConfigurationError, StorageOperationError):
+        return jsonify({"error": "Private image storage is temporarily unavailable"}), 503
     filename = secure_filename(upload.filename or "uploaded-image")[:255] or "uploaded-image"
     record = MlLabImage(
         project_id=project_id,
@@ -435,8 +484,12 @@ def get_image_thumbnail(image_id):
         thumbnail.save(output, format="JPEG")
         output.seek(0)
         return send_file(output, mimetype="image/jpeg", max_age=0)
-    except (OSError, ImageValidationError):
+    except FileNotFoundError:
         return jsonify({"error": "Image preview is no longer available"}), 410
+    except (OSError, ImageValidationError):
+        return jsonify({"error": "Image preview could not be read"}), 410
+    except (StorageConfigurationError, StorageOperationError):
+        return jsonify({"error": "Private image storage is temporarily unavailable"}), 503
 
 
 @ai_model_lab_bp.delete("/images/<int:image_id>")
@@ -451,10 +504,17 @@ def delete_project_image(image_id):
     project = _owned_project(user_id, image.project_id)
     if project is None:
         return jsonify({"error": "Image not found"}), 404
-    delete_image_files(image.storage_key, image.thumbnail_key)
+    deletion = _queue_storage_deletion(
+        object_keys=[image.storage_key, image.thumbnail_key]
+    )
     db.session.delete(image)
     db.session.commit()
-    return jsonify({"message": "Image removed from dataset"}), 200
+
+    cleaned = _process_storage_deletion(deletion.id)
+    return jsonify({
+        "message": "Image removed from dataset" if cleaned else "Image removed; private file cleanup is queued for retry",
+        "storage_cleanup": "completed" if cleaned else "pending",
+    }), 200 if cleaned else 202
 
 
 @ai_model_lab_bp.post("/projects/<int:project_id>/train")
@@ -492,21 +552,29 @@ def train_project(project_id):
     db.session.add(run)
     project.status = "training"
     db.session.commit()
-    from flask import current_app
-    start_training(current_app._get_current_object(), run.id, project_id, user_id)
-    return jsonify({"message": "Training started", "run_id": run.id, "status": run.status}), 202
+    return jsonify({"message": "Training queued", "run_id": run.id, "status": run.status}), 202
 
 
-@ai_model_lab_bp.get("/training-runs/<int:run_id>")
+@ai_model_lab_bp.get("/projects/<int:project_id>/training-runs/latest")
 @jwt_required()
-def get_training_run(run_id):
+def get_latest_project_training_run(project_id):
     user_id, error = _authenticated_user()
     if error:
         return error
-    run = MlLabTrainingRun.query.filter_by(id=run_id, user_id=user_id).first()
-    if run is None or _owned_project(user_id, run.project_id) is None:
-        return jsonify({"error": "Training run not found"}), 404
-    return jsonify({
+    project = _owned_project(user_id, project_id)
+    if project is None:
+        return jsonify({"error": "Project not found"}), 404
+    run = (
+        MlLabTrainingRun.query
+        .filter_by(project_id=project_id, user_id=user_id)
+        .order_by(MlLabTrainingRun.created_at.desc(), MlLabTrainingRun.id.desc())
+        .first()
+    )
+    return jsonify({"run": _training_run_payload(run) if run else None}), 200
+
+
+def _training_run_payload(run):
+    return {
         "id": run.id,
         "project_id": run.project_id,
         "status": run.status,
@@ -519,7 +587,19 @@ def get_training_run(run_id):
         "error": run.error,
         "created_at": run.created_at.isoformat(),
         "completed_at": run.completed_at.isoformat() if run.completed_at else None,
-    }), 200
+    }
+
+
+@ai_model_lab_bp.get("/training-runs/<int:run_id>")
+@jwt_required()
+def get_training_run(run_id):
+    user_id, error = _authenticated_user()
+    if error:
+        return error
+    run = MlLabTrainingRun.query.filter_by(id=run_id, user_id=user_id).first()
+    if run is None or _owned_project(user_id, run.project_id) is None:
+        return jsonify({"error": "Training run not found"}), 404
+    return jsonify(_training_run_payload(run)), 200
 
 
 @ai_model_lab_bp.post("/projects/<int:project_id>/predict")
@@ -543,4 +623,6 @@ def predict_project_image(project_id):
         prediction = predict_image(run.model_key, upload.stream)
     except (ValueError, OSError, FileNotFoundError) as exc:
         return jsonify({"error": str(exc)}), 400
+    except (StorageConfigurationError, StorageOperationError):
+        return jsonify({"error": "Private model storage is temporarily unavailable"}), 503
     return jsonify(prediction), 200

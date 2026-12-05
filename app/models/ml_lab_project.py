@@ -8,8 +8,8 @@ class MlLabProject(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     session_id = db.Column(
         db.Integer,
-        db.ForeignKey("ml_lab_sessions.id", ondelete="CASCADE"),
-        nullable=False,
+        db.ForeignKey("ml_lab_sessions.id", ondelete="SET NULL"),
+        nullable=True,
         index=True,
     )
     user_id = db.Column(db.Integer, nullable=False, index=True)

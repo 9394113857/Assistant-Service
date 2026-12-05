@@ -15,6 +15,5 @@ class MlLabSession(db.Model):
     projects = db.relationship(
         "MlLabProject",
         backref="session",
-        cascade="all, delete-orphan",
         lazy=True,
     )

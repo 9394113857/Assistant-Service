@@ -99,7 +99,7 @@ def fetch_and_process_image_url(url, user_id, project_id):
     if not isinstance(url, str) or len(url) > 2048:
         raise ImageValidationError("Enter a valid image URL")
     parsed = urlparse(url.strip())
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.port not in (None, 443):
         raise ImageValidationError("Use a public HTTPS image URL")
     hostname = parsed.hostname.rstrip(".")
     if hostname.lower() in {"localhost", "localhost.localdomain"}:

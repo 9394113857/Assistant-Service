@@ -32,7 +32,7 @@ Set it directly in Render's secret environment-variable editor.
 users/{user_id}/projects/{project_id}/
   images/{image_id}.jpg
   thumbnails/{image_id}.jpg
-  models/run-{training_run_id}.joblib
+  models/run-{training_run_id}-attempt-{attempt_number}.joblib
 ```
 
 Object keys are stored in the database. The bucket is private, and no service-role

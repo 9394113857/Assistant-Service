@@ -3,7 +3,8 @@ import ipaddress
 import socket
 import time
 import uuid
-from urllib.parse import urlparse, unquote
+from urllib.parse import urlparse, unquote, urljoin
+from html.parser import HTMLParser
 
 import urllib3
 
@@ -96,45 +97,60 @@ def process_and_store_image(file_stream, user_id, project_id):
 
 
 
-def fetch_and_process_image_url(url, user_id, project_id):
-    """Fetch a public direct-image URL through a DNS-pinned HTTPS connection."""
-    if not isinstance(url, str) or len(url) > 2048:
-        raise ImageValidationError("Enter a valid image URL")
+class _ImageMetadataParser(HTMLParser):
+    """Collect only standard social-preview metadata and a small img fallback list."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.candidates = []
+
+    def handle_starttag(self, tag, attrs):
+        values = {key.lower(): value for key, value in attrs if key and value}
+        if tag.lower() == "meta":
+            key = (values.get("property") or values.get("name") or "").lower()
+            if key in {"og:image", "og:image:secure_url", "twitter:image", "twitter:image:src"}:
+                self.candidates.append(values.get("content"))
+        elif tag.lower() == "img" and len(self.candidates) < 8:
+            self.candidates.append(values.get("src") or values.get("data-src"))
+
+
+def _validated_https_url(url):
+    if not isinstance(url, str) or not url.strip() or len(url) > 2048:
+        raise ImageValidationError("Enter a valid HTTPS webpage or image URL")
     try:
         parsed = urlparse(url.strip())
         port = parsed.port
     except ValueError as exc:
-        raise ImageValidationError("Enter a valid HTTPS image URL") from exc
+        raise ImageValidationError("Enter a valid HTTPS webpage or image URL") from exc
     if (
-        parsed.scheme != "https"
+        parsed.scheme.lower() != "https"
         or not parsed.hostname
         or parsed.username
         or parsed.password
         or port not in (None, 443)
     ):
-        raise ImageValidationError("Use a public HTTPS image URL")
-
+        raise ImageValidationError("Use a public HTTPS webpage or image URL")
     hostname = parsed.hostname.rstrip(".")
     if hostname.lower() in {"localhost", "localhost.localdomain"}:
-        raise ImageValidationError("This image host is not allowed")
+        raise ImageValidationError("This website host is not allowed")
     try:
         addresses = {
             item[4][0]
             for item in socket.getaddrinfo(hostname, 443, type=socket.SOCK_STREAM)
         }
-        approved_addresses = sorted(
-            address for address in addresses
-            if ipaddress.ip_address(address).is_global
+        approved = sorted(
+            address for address in addresses if ipaddress.ip_address(address).is_global
         )
     except (OSError, ValueError) as exc:
-        raise ImageValidationError("The image host could not be reached safely") from exc
-    if not approved_addresses or len(approved_addresses) != len(addresses):
-        raise ImageValidationError("This image host is not publicly accessible")
+        raise ImageValidationError("The website host could not be reached safely") from exc
+    if not approved or len(approved) != len(addresses):
+        raise ImageValidationError("This website is not publicly accessible")
+    return parsed, hostname, approved[0]
 
-    # Connect to the exact IP that was validated. Keep the original hostname
-    # for TLS SNI, certificate verification and the HTTP Host header. This
-    # prevents a second DNS lookup from bypassing the public-IP validation.
-    approved_ip = approved_addresses[0]
+
+def _fetch_public_https_resource(url, accept, max_bytes, deadline):
+    """Fetch a bounded HTTPS resource after DNS validation and IP pinning."""
+    parsed, hostname, approved_ip = _validated_https_url(url)
     request_target = parsed.path or "/"
     if parsed.query:
         request_target = f"{request_target}?{parsed.query}"
@@ -157,7 +173,7 @@ def fetch_and_process_image_url(url, user_id, project_id):
             headers={
                 "Host": hostname,
                 "User-Agent": "AssistantService-ImageImporter/1.0",
-                "Accept": "image/jpeg,image/png,image/webp",
+                "Accept": accept,
             },
             preload_content=False,
             redirect=False,
@@ -165,46 +181,118 @@ def fetch_and_process_image_url(url, user_id, project_id):
         )
         if 300 <= response.status < 400:
             raise ImageValidationError(
-                "Redirected image URLs are not accepted; paste the final image URL"
+                "This URL redirects to another address. Paste the final HTTPS URL instead."
             )
         if response.status < 200 or response.status >= 300:
-            raise ImageValidationError("The image URL could not be downloaded")
+            raise ImageValidationError("The webpage or image could not be downloaded")
         content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
-        if content_type not in {"image/jpeg", "image/png", "image/webp"}:
-            raise ImageValidationError("The URL must point directly to a JPG, PNG or WEBP image")
         length = response.headers.get("Content-Length")
-        if length and int(length) > MAX_UPLOAD_BYTES:
-            raise ImageValidationError("The image URL must be 8 MB or smaller")
-        # The urllib3 read timeout is an inactivity timeout, not a total
-        # download limit. Enforce a wall-clock deadline as well so a server
-        # cannot keep a synchronous worker busy by trickling small chunks.
-        deadline = time.monotonic() + MAX_IMAGE_FETCH_SECONDS
+        try:
+            if length and int(length) > max_bytes:
+                raise ImageValidationError(
+                    "The webpage is too large to inspect" if max_bytes < MAX_UPLOAD_BYTES
+                    else "The image URL must be 8 MB or smaller"
+                )
+        except ValueError:
+            raise ImageValidationError("The server returned an invalid content length")
         chunks = []
         total = 0
         for chunk in response.stream(64 * 1024):
             if time.monotonic() >= deadline:
-                raise ImageValidationError("The image download took too long; try another URL")
+                raise ImageValidationError("The download took too long; try another URL")
             if not chunk:
                 continue
             total += len(chunk)
-            if total > MAX_UPLOAD_BYTES:
-                raise ImageValidationError("The image URL must be 8 MB or smaller")
+            if total > max_bytes:
+                raise ImageValidationError(
+                    "The webpage is too large to inspect" if max_bytes < MAX_UPLOAD_BYTES
+                    else "The image URL must be 8 MB or smaller"
+                )
             chunks.append(chunk)
-            if time.monotonic() >= deadline:
-                raise ImageValidationError("The image download took too long; try another URL")
-        raw = b"".join(chunks)
+        return b"".join(chunks), content_type, parsed
     except ImageValidationError:
         raise
     except (urllib3.exceptions.HTTPError, ValueError) as exc:
-        raise ImageValidationError("The image URL could not be downloaded") from exc
+        raise ImageValidationError("The webpage or image could not be downloaded") from exc
     finally:
         if response is not None:
             response.release_conn()
         if pool is not None:
             pool.close()
 
+
+def fetch_and_process_image_url(url, user_id, project_id):
+    """Import a direct image URL or extract a safe image from a public webpage."""
+    deadline = time.monotonic() + MAX_IMAGE_FETCH_SECONDS
+    raw, content_type, parsed = _fetch_public_https_resource(
+        url,
+        "image/jpeg,image/png,image/webp,text/html",
+        MAX_UPLOAD_BYTES,
+        deadline,
+    )
+    image_url = url
+    filename_url = parsed
+
+    if content_type in {"text/html", "application/xhtml+xml"}:
+        if len(raw) > 1024 * 1024:
+            raise ImageValidationError("This webpage is too large to inspect safely")
+        parser = _ImageMetadataParser()
+        try:
+            parser.feed(raw.decode("utf-8", errors="replace"))
+            parser.close()
+        except Exception as exc:
+            raise ImageValidationError("The webpage could not be inspected for an image") from exc
+        candidates = []
+        for candidate in parser.candidates:
+            if not candidate:
+                continue
+            resolved = urljoin(url, candidate.strip())
+            if resolved not in candidates:
+                candidates.append(resolved)
+            if len(candidates) >= 8:
+                break
+        if not candidates:
+            raise ImageValidationError(
+                "No image was detected on this webpage. Paste a direct JPG, PNG or WEBP image URL."
+            )
+        last_error = None
+        for candidate in candidates:
+            if time.monotonic() >= deadline:
+                break
+            try:
+                image_raw, image_type, image_parsed = _fetch_public_https_resource(
+                    candidate,
+                    "image/jpeg,image/png,image/webp",
+                    MAX_UPLOAD_BYTES,
+                    deadline,
+                )
+                if image_type not in {"image/jpeg", "image/png", "image/webp"}:
+                    raise ImageValidationError(
+                        "The webpage image is not a supported JPG, PNG or WEBP file"
+                    )
+                raw = image_raw
+                image_url = candidate
+                filename_url = image_parsed
+                break
+            except ImageValidationError as exc:
+                last_error = exc
+        else:
+            if last_error:
+                raise ImageValidationError(
+                    "A webpage image was detected, but it could not be imported safely. "
+                    "Try its direct HTTPS image URL instead."
+                ) from last_error
+            raise ImageValidationError(
+                "No usable image was found before the import timed out. Try a direct image URL."
+            )
+    elif content_type not in {"image/jpeg", "image/png", "image/webp"}:
+        raise ImageValidationError(
+            "This URL is neither a supported image nor a readable webpage. "
+            "Use a public HTTPS page or JPG, PNG or WEBP image."
+        )
+
     processed = process_and_store_image(io.BytesIO(raw), user_id, project_id)
-    filename = unquote(parsed.path.rsplit("/", 1)[-1]) or "web-image"
+    filename = unquote(filename_url.path.rsplit("/", 1)[-1]) or "web-image"
     return processed, filename[:255]
 
 def open_image(key):

@@ -14,8 +14,14 @@ from app.models.ml_lab_class import MlLabClass
 from app.models.ml_lab_session import MlLabSession
 from app.models.ml_lab_image import MlLabImage
 from app.models.ml_lab_training_run import MlLabTrainingRun
+from app.models.ml_lab_storage_deletion import MlLabStorageDeletion
 from app.services.ml_lab_image_storage import process_and_store_image, open_image, delete_image_files, delete_project_files, ImageValidationError
-from app.services.ml_lab_storage import StorageConfigurationError, StorageOperationError
+from app.services.ml_lab_storage import (
+    StorageConfigurationError,
+    StorageOperationError,
+    delete_objects,
+    delete_prefix,
+)
 from app.services.ml_lab_training import start_training, predict_image
 
 ai_model_lab_bp = Blueprint("ai_model_lab", __name__)
@@ -95,6 +101,39 @@ def _active_session(user_id, create=False):
         db.session.flush()
 
     return session
+
+
+
+def _process_storage_deletion(deletion_id):
+    """Attempt queued private-object cleanup; failed jobs remain retryable."""
+    deletion = db.session.get(MlLabStorageDeletion, deletion_id)
+    if deletion is None or deletion.status == "completed":
+        return True
+    try:
+        if deletion.storage_prefix:
+            delete_prefix(deletion.storage_prefix)
+        elif deletion.object_keys:
+            delete_objects(*deletion.object_keys)
+        deletion.status = "completed"
+        deletion.processed_at = datetime.utcnow()
+        deletion.last_error = None
+        db.session.commit()
+        return True
+    except (StorageConfigurationError, StorageOperationError) as exc:
+        deletion.attempts += 1
+        deletion.last_error = str(exc)[:1000]
+        db.session.commit()
+        return False
+
+
+def _queue_storage_deletion(object_keys=None, storage_prefix=None):
+    deletion = MlLabStorageDeletion(
+        object_keys=object_keys or [],
+        storage_prefix=storage_prefix,
+        status="pending",
+    )
+    db.session.add(deletion)
+    return deletion
 
 
 def _project_payload(project):
@@ -262,14 +301,21 @@ def delete_class(class_id):
         return jsonify({"error": "Class not found"}), 404
 
     images = MlLabImage.query.filter_by(class_id=item.id, user_id=user_id).all()
-    try:
-        for image in images:
-            delete_image_files(image.storage_key, image.thumbnail_key)
-    except (StorageConfigurationError, StorageOperationError):
-        return jsonify({"error": "Class images could not be deleted from private storage"}), 503
+    keys = [
+        key
+        for image in images
+        for key in (image.storage_key, image.thumbnail_key)
+        if key
+    ]
+    deletion = _queue_storage_deletion(object_keys=keys)
     db.session.delete(item)
     db.session.commit()
-    return jsonify({"message": "Class deleted"}), 200
+
+    cleaned = _process_storage_deletion(deletion.id)
+    return jsonify({
+        "message": "Class deleted" if cleaned else "Class deleted; private file cleanup is queued for retry",
+        "storage_cleanup": "completed" if cleaned else "pending",
+    }), 200 if cleaned else 202
 
 
 @ai_model_lab_bp.delete("/projects/<int:project_id>")
@@ -283,13 +329,17 @@ def delete_project(project_id):
     if project is None:
         return jsonify({"error": "Project not found"}), 404
 
-    try:
-        delete_project_files(user_id, project.id)
-    except (StorageConfigurationError, StorageOperationError):
-        return jsonify({"error": "Project files could not be deleted from private storage"}), 503
+    deletion = _queue_storage_deletion(
+        storage_prefix=f"users/{user_id}/projects/{project.id}"
+    )
     db.session.delete(project)
     db.session.commit()
-    return jsonify({"message": "Project deleted"}), 200
+
+    cleaned = _process_storage_deletion(deletion.id)
+    return jsonify({
+        "message": "Project deleted" if cleaned else "Project deleted; private file cleanup is queued for retry",
+        "storage_cleanup": "completed" if cleaned else "pending",
+    }), 200 if cleaned else 202
 
 
 @ai_model_lab_bp.delete("/session/current")
@@ -440,13 +490,17 @@ def delete_project_image(image_id):
     project = _owned_project(user_id, image.project_id)
     if project is None:
         return jsonify({"error": "Image not found"}), 404
-    try:
-        delete_image_files(image.storage_key, image.thumbnail_key)
-    except (StorageConfigurationError, StorageOperationError):
-        return jsonify({"error": "Image could not be deleted from private storage"}), 503
+    deletion = _queue_storage_deletion(
+        object_keys=[image.storage_key, image.thumbnail_key]
+    )
     db.session.delete(image)
     db.session.commit()
-    return jsonify({"message": "Image removed from dataset"}), 200
+
+    cleaned = _process_storage_deletion(deletion.id)
+    return jsonify({
+        "message": "Image removed from dataset" if cleaned else "Image removed; private file cleanup is queued for retry",
+        "storage_cleanup": "completed" if cleaned else "pending",
+    }), 200 if cleaned else 202
 
 
 @ai_model_lab_bp.post("/projects/<int:project_id>/train")

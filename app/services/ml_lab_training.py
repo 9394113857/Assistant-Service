@@ -75,18 +75,21 @@ def _train(app, run_id, project_id, user_id, worker_id=None):
 
             x = np.stack([_features(record.storage_key) for record, _ in records])
             y = np.asarray([class_name for _, class_name in records])
-            _set_status(run_id, expected_worker_id=worker_id, progress=35, message="Splitting the dataset for evaluation")
+            if not _set_status(run_id, expected_worker_id=worker_id, progress=35, message="Splitting the dataset for evaluation"):
+                return
 
             x_train, x_test, y_train, y_test = train_test_split(
                 x, y, test_size=0.2, random_state=42, stratify=y
             )
-            _set_status(run_id, expected_worker_id=worker_id, progress=55, message="Training the image classifier")
+            if not _set_status(run_id, expected_worker_id=worker_id, progress=55, message="Training the image classifier"):
+                return
             model = make_pipeline(
                 StandardScaler(),
                 SVC(kernel="rbf", C=3.0, gamma="scale", probability=True, random_state=42),
             )
             model.fit(x_train, y_train)
-            _set_status(run_id, expected_worker_id=worker_id, progress=85, message="Evaluating and saving your model")
+            if not _set_status(run_id, expected_worker_id=worker_id, progress=85, message="Evaluating and saving your model"):
+                return
 
             predictions = model.predict(x_test)
             probabilities = model.predict_proba(x_test)

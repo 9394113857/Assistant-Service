@@ -135,6 +135,18 @@ def _queue_storage_deletion(object_keys=None, storage_prefix=None):
     db.session.add(deletion)
     return deletion
 
+def _retry_pending_storage_deletions(limit=10):
+    pending = (
+        MlLabStorageDeletion.query
+        .filter_by(status="pending")
+        .order_by(MlLabStorageDeletion.created_at.asc())
+        .limit(limit)
+        .all()
+    )
+    for deletion in pending:
+        _process_storage_deletion(deletion.id)
+
+
 
 def _project_payload(project):
     return {
@@ -157,6 +169,7 @@ def current_session():
 
     session = _active_session(user_id, create=True)
     db.session.commit()
+    _retry_pending_storage_deletions()
     return jsonify({
         "session": {
             "id": session.id,
@@ -180,6 +193,7 @@ def list_projects():
     if error:
         return error
 
+    _retry_pending_storage_deletions()
     projects = (
         MlLabProject.query
         .filter_by(user_id=user_id)

@@ -1,5 +1,4 @@
 import os
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from io import BytesIO
 
@@ -19,7 +18,6 @@ from app.models.ml_lab_training_run import MlLabTrainingRun
 from app.services.ml_lab_image_storage import open_image
 from app.services.ml_lab_storage import download_bytes, upload_bytes
 
-_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ml-lab-train")
 
 
 def _features(storage_key):
@@ -31,12 +29,14 @@ def _features(storage_key):
 def _set_status(run_id, **values):
     run = db.session.get(MlLabTrainingRun, run_id)
     if run:
+        if run.status == "running" and "heartbeat_at" not in values:
+            values["heartbeat_at"] = datetime.utcnow()
         for key, value in values.items():
             setattr(run, key, value)
         db.session.commit()
 
 
-def _train(app, run_id, project_id, user_id):
+def _train(app, run_id, project_id, user_id, worker_id=None):
     with app.app_context():
         try:
             run = db.session.get(MlLabTrainingRun, run_id)
@@ -45,7 +45,9 @@ def _train(app, run_id, project_id, user_id):
             run.status = "running"
             run.progress = 5
             run.message = "Preparing your labelled images"
-            run.started_at = datetime.utcnow()
+            run.started_at = run.started_at or datetime.utcnow()
+            run.worker_id = worker_id or run.worker_id
+            run.heartbeat_at = datetime.utcnow()
             db.session.commit()
 
             records = (
@@ -115,6 +117,8 @@ def _train(app, run_id, project_id, user_id):
                 "confusion_matrix": matrix,
             }
             run.completed_at = datetime.utcnow()
+            run.worker_id = None
+            run.heartbeat_at = None
             project = run.project
             project.status = "trained"
             db.session.commit()
@@ -127,11 +131,10 @@ def _train(app, run_id, project_id, user_id):
                 message="Training could not be completed",
                 error=str(exc)[:1000],
                 completed_at=datetime.utcnow(),
+                worker_id=None,
+                heartbeat_at=None,
             )
 
-
-def start_training(app, run_id, project_id, user_id):
-    _executor.submit(_train, app, run_id, project_id, user_id)
 
 
 def predict_image(model_key, file_stream):

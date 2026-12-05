@@ -14,6 +14,7 @@ from sqlalchemy import or_
 
 from app.extensions import db
 from app.models.ml_lab_training_run import MlLabTrainingRun
+from app.models.ml_lab_project import MlLabProject
 
 POLL_SECONDS = 5
 HEARTBEAT_SECONDS = 20
@@ -56,6 +57,15 @@ def recover_stale_training_runs():
             run.message = "Training stopped after repeated worker interruptions"
             run.error = "The training worker lease expired too many times"
             run.completed_at = now
+            project = db.session.get(MlLabProject, run.project_id)
+            if project is not None:
+                previous_success = MlLabTrainingRun.query.filter(
+                    MlLabTrainingRun.project_id == run.project_id,
+                    MlLabTrainingRun.user_id == run.user_id,
+                    MlLabTrainingRun.status == "completed",
+                    MlLabTrainingRun.id != run.id,
+                ).count()
+                project.status = "trained" if previous_success else "draft"
         else:
             run.status = "queued"
             run.progress = 0

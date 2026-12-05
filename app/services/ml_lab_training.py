@@ -15,6 +15,7 @@ from app.extensions import db
 from app.models.ml_lab_image import MlLabImage
 from app.models.ml_lab_class import MlLabClass
 from app.models.ml_lab_training_run import MlLabTrainingRun
+from app.models.ml_lab_project import MlLabProject
 from app.services.ml_lab_image_storage import open_image
 from app.services.ml_lab_storage import delete_objects, download_bytes, upload_bytes
 
@@ -156,7 +157,7 @@ def _train(app, run_id, project_id, user_id, worker_id=None):
             db.session.commit()
         except Exception as exc:
             db.session.rollback()
-            _set_status(
+            marked_failed = _set_status(
                 run_id,
                 expected_worker_id=worker_id,
                 status="failed",
@@ -167,6 +168,16 @@ def _train(app, run_id, project_id, user_id, worker_id=None):
                 worker_id=None,
                 heartbeat_at=None,
             )
+            if marked_failed:
+                project = db.session.get(MlLabProject, project_id)
+                if project is not None:
+                    previous_success = MlLabTrainingRun.query.filter_by(
+                        project_id=project_id,
+                        user_id=user_id,
+                        status="completed",
+                    ).count()
+                    project.status = "trained" if previous_success else "draft"
+                    db.session.commit()
 
 
 

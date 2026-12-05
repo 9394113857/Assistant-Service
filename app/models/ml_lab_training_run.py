@@ -8,7 +8,7 @@ class MlLabTrainingRun(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     project_id = db.Column(db.Integer, db.ForeignKey("ml_lab_projects.id", ondelete="CASCADE"), nullable=False, index=True)
     user_id = db.Column(db.Integer, nullable=False, index=True)
-    status = db.Column(db.String(20), nullable=False, default="queued", index=True)
+    status = db.Column(db.String(20), nullable=False, default="queued")
     worker_id = db.Column(db.String(160), nullable=True)
     heartbeat_at = db.Column(db.DateTime, nullable=True)
     attempts = db.Column(db.Integer, nullable=False, default=0)

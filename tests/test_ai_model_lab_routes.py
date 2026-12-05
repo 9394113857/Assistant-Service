@@ -34,6 +34,8 @@ class AiModelLabRouteTests(unittest.TestCase):
             patch("app.services.ml_lab_image_storage.delete_prefix", side_effect=self.fake_delete_prefix),
             patch("app.services.ml_lab_storage.upload_bytes", side_effect=self.fake_upload),
             patch("app.services.ml_lab_storage.download_bytes", side_effect=self.fake_download),
+            patch("app.services.ml_lab_training.upload_bytes", side_effect=self.fake_upload),
+            patch("app.services.ml_lab_training.download_bytes", side_effect=self.fake_download),
         ]
         for storage_patch in self.storage_patches:
             storage_patch.start()

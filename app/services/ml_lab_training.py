@@ -80,13 +80,13 @@ def _train(app, run_id, project_id, user_id, worker_id=None):
             x_train, x_test, y_train, y_test = train_test_split(
                 x, y, test_size=0.2, random_state=42, stratify=y
             )
-            _set_status(run_id, worker_id=worker_id, progress=55, message="Training the image classifier")
+            _set_status(run_id, expected_worker_id=worker_id, progress=55, message="Training the image classifier")
             model = make_pipeline(
                 StandardScaler(),
                 SVC(kernel="rbf", C=3.0, gamma="scale", probability=True, random_state=42),
             )
             model.fit(x_train, y_train)
-            _set_status(run_id, worker_id=worker_id, progress=85, message="Evaluating and saving your model")
+            _set_status(run_id, expected_worker_id=worker_id, progress=85, message="Evaluating and saving your model")
 
             predictions = model.predict(x_test)
             probabilities = model.predict_proba(x_test)

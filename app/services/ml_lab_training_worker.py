@@ -7,7 +7,6 @@ import atexit
 import os
 import socket
 import threading
-import time
 import uuid
 from datetime import datetime, timedelta
 

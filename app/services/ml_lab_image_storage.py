@@ -1,6 +1,7 @@
 import io
 import ipaddress
 import socket
+import time
 import uuid
 from urllib.parse import urlparse, unquote
 
@@ -16,6 +17,7 @@ from app.services.ml_lab_storage import (
 )
 
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024
+MAX_IMAGE_FETCH_SECONDS = 20
 MAX_IMAGE_PIXELS = 25_000_000
 Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 MODEL_SIZE = (224, 224)
@@ -173,15 +175,23 @@ def fetch_and_process_image_url(url, user_id, project_id):
         length = response.headers.get("Content-Length")
         if length and int(length) > MAX_UPLOAD_BYTES:
             raise ImageValidationError("The image URL must be 8 MB or smaller")
+        # The urllib3 read timeout is an inactivity timeout, not a total
+        # download limit. Enforce a wall-clock deadline as well so a server
+        # cannot keep a synchronous worker busy by trickling small chunks.
+        deadline = time.monotonic() + MAX_IMAGE_FETCH_SECONDS
         chunks = []
         total = 0
         for chunk in response.stream(64 * 1024):
+            if time.monotonic() >= deadline:
+                raise ImageValidationError("The image download took too long; try another URL")
             if not chunk:
                 continue
             total += len(chunk)
             if total > MAX_UPLOAD_BYTES:
                 raise ImageValidationError("The image URL must be 8 MB or smaller")
             chunks.append(chunk)
+            if time.monotonic() >= deadline:
+                raise ImageValidationError("The image download took too long; try another URL")
         raw = b"".join(chunks)
     except ImageValidationError:
         raise

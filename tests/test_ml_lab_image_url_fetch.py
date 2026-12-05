@@ -48,7 +48,7 @@ class ImageUrlFetchTests(unittest.TestCase):
         response.release_conn.assert_called_once()
         pool.close.assert_called_once()
 
-    @patch("app.services.ml_lab_image_storage.time.monotonic", side_effect=[0, 0, 21])
+    @patch("app.services.ml_lab_image_storage.time.monotonic", side_effect=[0] + [21] * 10)
     @patch("app.services.ml_lab_image_storage.urllib3.HTTPSConnectionPool")
     @patch("app.services.ml_lab_image_storage.socket.getaddrinfo")
     def test_total_download_deadline_rejects_slow_trickling_response(

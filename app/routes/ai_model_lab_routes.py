@@ -15,6 +15,7 @@ from app.models.ml_lab_session import MlLabSession
 from app.models.ml_lab_image import MlLabImage
 from app.models.ml_lab_training_run import MlLabTrainingRun
 from app.services.ml_lab_image_storage import process_and_store_image, open_image, delete_image_files, delete_project_files, ImageValidationError
+from app.services.ml_lab_storage import StorageConfigurationError, StorageOperationError
 from app.services.ml_lab_training import start_training, predict_image
 
 ai_model_lab_bp = Blueprint("ai_model_lab", __name__)
@@ -279,7 +280,10 @@ def delete_project(project_id):
     if project is None:
         return jsonify({"error": "Project not found"}), 404
 
-    delete_project_files(user_id, project.id)
+    try:
+        delete_project_files(user_id, project.id)
+    except (StorageConfigurationError, StorageOperationError):
+        return jsonify({"error": "Project files could not be deleted from private storage"}), 503
     db.session.delete(project)
     db.session.commit()
     return jsonify({"message": "Project deleted"}), 200
@@ -340,6 +344,8 @@ def upload_class_image(project_id, class_id):
         processed = process_and_store_image(upload.stream, user_id, project_id)
     except ImageValidationError as exc:
         return jsonify({"error": str(exc)}), 400
+    except (StorageConfigurationError, StorageOperationError):
+        return jsonify({"error": "Private image storage is temporarily unavailable"}), 503
     filename = secure_filename(upload.filename or "uploaded-image")[:255] or "uploaded-image"
     record = MlLabImage(
         project_id=project_id,
@@ -411,8 +417,12 @@ def get_image_thumbnail(image_id):
         thumbnail.save(output, format="JPEG")
         output.seek(0)
         return send_file(output, mimetype="image/jpeg", max_age=0)
-    except (OSError, ImageValidationError):
+    except FileNotFoundError:
         return jsonify({"error": "Image preview is no longer available"}), 410
+    except (OSError, ImageValidationError):
+        return jsonify({"error": "Image preview could not be read"}), 410
+    except (StorageConfigurationError, StorageOperationError):
+        return jsonify({"error": "Private image storage is temporarily unavailable"}), 503
 
 
 @ai_model_lab_bp.delete("/images/<int:image_id>")
@@ -427,7 +437,10 @@ def delete_project_image(image_id):
     project = _owned_project(user_id, image.project_id)
     if project is None:
         return jsonify({"error": "Image not found"}), 404
-    delete_image_files(image.storage_key, image.thumbnail_key)
+    try:
+        delete_image_files(image.storage_key, image.thumbnail_key)
+    except (StorageConfigurationError, StorageOperationError):
+        return jsonify({"error": "Image could not be deleted from private storage"}), 503
     db.session.delete(image)
     db.session.commit()
     return jsonify({"message": "Image removed from dataset"}), 200

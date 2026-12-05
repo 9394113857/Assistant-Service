@@ -4,7 +4,7 @@ import socket
 import uuid
 from urllib.parse import urlparse, unquote
 
-import requests
+import urllib3
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
@@ -95,37 +95,78 @@ def process_and_store_image(file_stream, user_id, project_id):
 
 
 def fetch_and_process_image_url(url, user_id, project_id):
-    """Fetch one public direct-image URL, then reuse the normal image pipeline."""
+    """Fetch a public direct-image URL through a DNS-pinned HTTPS connection."""
     if not isinstance(url, str) or len(url) > 2048:
         raise ImageValidationError("Enter a valid image URL")
-    parsed = urlparse(url.strip())
     try:
+        parsed = urlparse(url.strip())
         port = parsed.port
     except ValueError as exc:
         raise ImageValidationError("Enter a valid HTTPS image URL") from exc
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or port not in (None, 443):
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or port not in (None, 443)
+    ):
         raise ImageValidationError("Use a public HTTPS image URL")
+
     hostname = parsed.hostname.rstrip(".")
     if hostname.lower() in {"localhost", "localhost.localdomain"}:
         raise ImageValidationError("This image host is not allowed")
     try:
-        addresses = {item[4][0] for item in socket.getaddrinfo(hostname, 443, type=socket.SOCK_STREAM)}
-    except OSError:
-        raise ImageValidationError("The image host could not be reached")
-    if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
+        addresses = {
+            item[4][0]
+            for item in socket.getaddrinfo(hostname, 443, type=socket.SOCK_STREAM)
+        }
+        approved_addresses = sorted(
+            address for address in addresses
+            if ipaddress.ip_address(address).is_global
+        )
+    except (OSError, ValueError) as exc:
+        raise ImageValidationError("The image host could not be reached safely") from exc
+    if not approved_addresses or len(approved_addresses) != len(addresses):
         raise ImageValidationError("This image host is not publicly accessible")
 
+    # Connect to the exact IP that was validated. Keep the original hostname
+    # for TLS SNI, certificate verification and the HTTP Host header. This
+    # prevents a second DNS lookup from bypassing the public-IP validation.
+    approved_ip = approved_addresses[0]
+    request_target = parsed.path or "/"
+    if parsed.query:
+        request_target = f"{request_target}?{parsed.query}"
+    pool = None
+    response = None
     try:
-        response = requests.get(
-            url.strip(),
-            headers={"User-Agent": "AssistantService-ImageImporter/1.0", "Accept": "image/jpeg,image/png,image/webp"},
-            timeout=(4, 10),
-            stream=True,
-            allow_redirects=False,
+        pool = urllib3.HTTPSConnectionPool(
+            host=approved_ip,
+            port=443,
+            server_hostname=hostname,
+            assert_hostname=hostname,
+            cert_reqs="CERT_REQUIRED",
+            timeout=urllib3.Timeout(connect=4, read=10),
+            maxsize=1,
+            block=True,
         )
-        if response.status_code in (301, 302, 303, 307, 308):
-            raise ImageValidationError("Redirected image URLs are not accepted; paste the final image URL")
-        response.raise_for_status()
+        response = pool.urlopen(
+            "GET",
+            request_target,
+            headers={
+                "Host": hostname,
+                "User-Agent": "AssistantService-ImageImporter/1.0",
+                "Accept": "image/jpeg,image/png,image/webp",
+            },
+            preload_content=False,
+            redirect=False,
+            retries=False,
+        )
+        if 300 <= response.status < 400:
+            raise ImageValidationError(
+                "Redirected image URLs are not accepted; paste the final image URL"
+            )
+        if response.status < 200 or response.status >= 300:
+            raise ImageValidationError("The image URL could not be downloaded")
         content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
         if content_type not in {"image/jpeg", "image/png", "image/webp"}:
             raise ImageValidationError("The URL must point directly to a JPG, PNG or WEBP image")
@@ -134,7 +175,7 @@ def fetch_and_process_image_url(url, user_id, project_id):
             raise ImageValidationError("The image URL must be 8 MB or smaller")
         chunks = []
         total = 0
-        for chunk in response.iter_content(chunk_size=64 * 1024):
+        for chunk in response.stream(64 * 1024):
             if not chunk:
                 continue
             total += len(chunk)
@@ -144,11 +185,13 @@ def fetch_and_process_image_url(url, user_id, project_id):
         raw = b"".join(chunks)
     except ImageValidationError:
         raise
-    except (requests.RequestException, ValueError) as exc:
+    except (urllib3.exceptions.HTTPError, ValueError) as exc:
         raise ImageValidationError("The image URL could not be downloaded") from exc
     finally:
-        if "response" in locals():
-            response.close()
+        if response is not None:
+            response.release_conn()
+        if pool is not None:
+            pool.close()
 
     processed = process_and_store_image(io.BytesIO(raw), user_id, project_id)
     filename = unquote(parsed.path.rsplit("/", 1)[-1]) or "web-image"

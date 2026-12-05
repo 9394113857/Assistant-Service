@@ -29,6 +29,7 @@ class PostgreSQLTrainingWorkerConcurrencyTests(unittest.TestCase):
             self.project = MlLabProject(user_id=987654, name="PostgreSQL worker concurrency test")
             db.session.add(self.project)
             db.session.flush()
+            self.project_id = self.project.id
             self.runs = [
                 MlLabTrainingRun(project_id=self.project.id, user_id=987654),
                 MlLabTrainingRun(project_id=self.project.id, user_id=987654),
@@ -42,7 +43,7 @@ class PostgreSQLTrainingWorkerConcurrencyTests(unittest.TestCase):
             db.session.query(MlLabTrainingRun).filter(
                 MlLabTrainingRun.id.in_(self.run_ids)
             ).delete(synchronize_session=False)
-            db.session.query(MlLabProject).filter_by(id=self.project.id).delete()
+            db.session.query(MlLabProject).filter_by(id=self.project_id).delete()
             db.session.commit()
             db.session.remove()
 

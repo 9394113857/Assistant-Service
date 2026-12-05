@@ -1,7 +1,7 @@
 """add durable worker lease fields to AI Model Lab training runs
 
 Revision ID: e91f6a2c4b80
-Revises: c4d8e2a91f70
+Revises: d5e7a1c9b204
 Create Date: 2026-12-05
 """
 from alembic import op

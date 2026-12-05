@@ -15,7 +15,7 @@ from app.models.ml_lab_session import MlLabSession
 from app.models.ml_lab_image import MlLabImage
 from app.models.ml_lab_training_run import MlLabTrainingRun
 from app.models.ml_lab_storage_deletion import MlLabStorageDeletion
-from app.services.ml_lab_image_storage import process_and_store_image, fetch_and_process_image_url, open_image, delete_image_files, delete_project_files, ImageValidationError
+from app.services.ml_lab_image_storage import process_and_store_image, fetch_and_process_image_url, fetch_image_bytes_from_url, open_image, delete_image_files, delete_project_files, ImageValidationError
 from app.services.ml_lab_storage import (
     StorageConfigurationError,
     StorageOperationError,
@@ -685,4 +685,44 @@ def predict_project_image(project_id):
         return jsonify({"error": str(exc)}), 400
     except (StorageConfigurationError, StorageOperationError):
         return jsonify({"error": "Private model storage is temporarily unavailable"}), 503
+    return jsonify(prediction), 200
+
+
+@ai_model_lab_bp.post("/projects/<int:project_id>/predict-url")
+@jwt_required()
+def predict_project_image_url(project_id):
+    """Classify a URL image in memory; never add it to the training dataset."""
+    user_id, error = _authenticated_user()
+    if error:
+        return error
+    project = _owned_project(user_id, project_id)
+    if project is None:
+        return jsonify({"error": "Project not found"}), 404
+    run = MlLabTrainingRun.query.filter_by(
+        project_id=project_id, user_id=user_id, status="completed"
+    ).order_by(MlLabTrainingRun.completed_at.desc()).first()
+    if run is None or not run.model_key:
+        return jsonify({"error": "Train this project before testing new images"}), 409
+
+    data = request.get_json(silent=True) or {}
+    source_url = data.get("url")
+    if not isinstance(source_url, str) or not source_url.strip():
+        return jsonify({"error": "Paste a webpage or direct image URL"}), 400
+    source_url = source_url.strip()
+    if len(source_url) > 2048:
+        return jsonify({"error": "Image URL must be 2048 characters or fewer"}), 400
+
+    try:
+        image_bytes, filename = fetch_image_bytes_from_url(source_url)
+        prediction = predict_image(run.model_key, BytesIO(image_bytes))
+    except ImageValidationError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except (ValueError, OSError, FileNotFoundError) as exc:
+        return jsonify({"error": str(exc)}), 400
+    except (StorageConfigurationError, StorageOperationError):
+        return jsonify({"error": "Private model storage is temporarily unavailable"}), 503
+
+    prediction["source"] = "url"
+    prediction["filename"] = filename
+    prediction["dataset_saved"] = False
     return jsonify(prediction), 200

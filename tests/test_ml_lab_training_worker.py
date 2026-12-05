@@ -5,6 +5,7 @@ from app import create_app
 from app.extensions import db
 from app.models.ml_lab_project import MlLabProject
 from app.models.ml_lab_training_run import MlLabTrainingRun
+from app.services.ml_lab_training import _train
 from app.services.ml_lab_training_worker import (
     MAX_ATTEMPTS,
     claim_next_training_run,
@@ -45,6 +46,29 @@ class MlLabTrainingWorkerTests(unittest.TestCase):
         self.assertEqual(stored.attempts, 1)
         self.assertIsNotNone(stored.heartbeat_at)
         self.assertIsNone(claim_next_training_run("worker-two"))
+
+    def test_stale_worker_cannot_take_over_a_reclaimed_job(self):
+        run = self._queued_run()
+        run.status = "running"
+        run.worker_id = "current-worker"
+        run.attempts = 2
+        db.session.commit()
+        run_id = run.id
+        project_id = run.project_id
+        user_id = run.user_id
+
+        _train(
+            self.app,
+            run_id,
+            project_id,
+            user_id,
+            worker_id="stale-worker",
+        )
+
+        stored = db.session.get(MlLabTrainingRun, run_id)
+        self.assertEqual(stored.status, "running")
+        self.assertEqual(stored.worker_id, "current-worker")
+        self.assertEqual(stored.attempts, 2)
 
     def test_expired_worker_lease_requeues_job(self):
         run = self._queued_run()

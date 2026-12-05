@@ -492,5 +492,63 @@ class AiModelLabRouteTests(unittest.TestCase):
         self.assertIn("at least two classes", response.get_json()["error"])
 
 
+
+    @patch("app.routes.ai_model_lab_routes.fetch_and_process_image_url")
+    @patch("app.routes.ai_model_lab_routes.requests.get")
+    def test_user_can_import_public_image_url_and_keep_source(self, get_profile, fetch_image):
+        get_profile.return_value = self.mock_profile()
+        fetch_image.return_value = ({
+            "storage_key": "users/101/projects/1/images/imported.jpg",
+            "thumbnail_key": "users/101/projects/1/thumbnails/imported.jpg",
+            "width": 224,
+            "height": 224,
+            "file_size": 1234,
+        }, "phone.webp")
+        project_id = self.client.post(
+            "/api/v1/ml-lab/projects",
+            json={"name": "URL image import"},
+            headers=self.headers(),
+        ).get_json()["project"]["id"]
+        class_id = self.client.post(
+            f"/api/v1/ml-lab/projects/{project_id}/classes",
+            json={"name": "Phones"},
+            headers=self.headers(),
+        ).get_json()["class"]["id"]
+
+        source_url = "https://images.example.com/phone.webp"
+        response = self.client.post(
+            f"/api/v1/ml-lab/projects/{project_id}/classes/{class_id}/image-urls",
+            json={"url": source_url},
+            headers=self.headers(),
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.get_json()["image"]["source_url"], source_url)
+        self.assertEqual(response.get_json()["image"]["width"], 224)
+        record = MlLabImage.query.one()
+        self.assertEqual(record.source_url, source_url)
+        self.assertEqual(record.original_filename, "phone.webp")
+        fetch_image.assert_called_once_with(source_url, 101, project_id)
+
+    @patch("app.routes.ai_model_lab_routes.requests.get")
+    def test_image_url_import_requires_a_url(self, get_profile):
+        get_profile.return_value = self.mock_profile()
+        project_id = self.client.post(
+            "/api/v1/ml-lab/projects",
+            json={"name": "URL validation"},
+            headers=self.headers(),
+        ).get_json()["project"]["id"]
+        class_id = self.client.post(
+            f"/api/v1/ml-lab/projects/{project_id}/classes",
+            json={"name": "Laptops"},
+            headers=self.headers(),
+        ).get_json()["class"]["id"]
+        response = self.client.post(
+            f"/api/v1/ml-lab/projects/{project_id}/classes/{class_id}/image-urls",
+            json={"url": " "},
+            headers=self.headers(),
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(MlLabImage.query.count(), 0)
+
 if __name__ == "__main__":
     unittest.main()

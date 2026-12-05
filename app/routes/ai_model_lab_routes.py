@@ -15,7 +15,7 @@ from app.models.ml_lab_session import MlLabSession
 from app.models.ml_lab_image import MlLabImage
 from app.models.ml_lab_training_run import MlLabTrainingRun
 from app.models.ml_lab_storage_deletion import MlLabStorageDeletion
-from app.services.ml_lab_image_storage import process_and_store_image, open_image, delete_image_files, delete_project_files, ImageValidationError
+from app.services.ml_lab_image_storage import process_and_store_image, fetch_and_process_image_url, open_image, delete_image_files, delete_project_files, ImageValidationError
 from app.services.ml_lab_storage import (
     StorageConfigurationError,
     StorageOperationError,
@@ -441,6 +441,65 @@ def upload_class_image(project_id, class_id):
     }), 201
 
 
+
+@ai_model_lab_bp.post("/projects/<int:project_id>/classes/<int:class_id>/image-urls")
+@jwt_required()
+def import_class_image_url(project_id, class_id):
+    user_id, error = _authenticated_user()
+    if error:
+        return error
+    project = _owned_project(user_id, project_id)
+    if project is None:
+        return jsonify({"error": "Project not found"}), 404
+    item = MlLabClass.query.filter_by(
+        id=class_id, project_id=project_id, user_id=user_id
+    ).first()
+    if item is None:
+        return jsonify({"error": "Class not found"}), 404
+    data = request.get_json(silent=True) or {}
+    source_url = data.get("url")
+    if not isinstance(source_url, str) or not source_url.strip():
+        return jsonify({"error": "Paste an image URL"}), 400
+    source_url = source_url.strip()
+    if len(source_url) > 2048:
+        return jsonify({"error": "Image URL must be 2048 characters or fewer"}), 400
+    if MlLabImage.query.filter_by(class_id=class_id, user_id=user_id).count() >= 100:
+        return jsonify({"error": "A class can contain at most 100 images"}), 400
+    try:
+        processed, filename = fetch_and_process_image_url(source_url, user_id, project_id)
+    except ImageValidationError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except (StorageConfigurationError, StorageOperationError):
+        return jsonify({"error": "Private image storage is temporarily unavailable"}), 503
+    record = MlLabImage(
+        project_id=project_id,
+        class_id=class_id,
+        user_id=user_id,
+        storage_key=processed["storage_key"],
+        thumbnail_key=processed["thumbnail_key"],
+        original_filename=secure_filename(filename)[:255] or "web-image",
+        source_url=source_url,
+        width=processed["width"],
+        height=processed["height"],
+        file_size=processed["file_size"],
+    )
+    db.session.add(record)
+    db.session.commit()
+    return jsonify({
+        "message": "Web image imported, normalized and saved privately",
+        "image": {
+            "id": record.id,
+            "class_id": class_id,
+            "filename": record.original_filename,
+            "source_url": record.source_url,
+            "width": record.width,
+            "height": record.height,
+            "file_size": record.file_size,
+            "thumbnail_url": f"/api/v1/ml-lab/images/{record.id}/thumbnail",
+        },
+    }), 201
+
+
 @ai_model_lab_bp.get("/projects/<int:project_id>/images")
 @jwt_required()
 def list_project_images(project_id):
@@ -461,6 +520,7 @@ def list_project_images(project_id):
         "class_id": image.class_id,
         "class_name": class_name,
         "filename": image.original_filename,
+        "source_url": image.source_url,
         "width": image.width,
         "height": image.height,
         "file_size": image.file_size,

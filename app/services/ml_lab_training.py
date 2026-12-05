@@ -16,7 +16,7 @@ from app.models.ml_lab_image import MlLabImage
 from app.models.ml_lab_class import MlLabClass
 from app.models.ml_lab_training_run import MlLabTrainingRun
 from app.services.ml_lab_image_storage import open_image
-from app.services.ml_lab_storage import download_bytes, upload_bytes
+from app.services.ml_lab_storage import delete_objects, download_bytes, upload_bytes
 
 
 
@@ -26,14 +26,18 @@ def _features(storage_key):
     return values
 
 
-def _set_status(run_id, **values):
+def _set_status(run_id, worker_id=None, **values):
     run = db.session.get(MlLabTrainingRun, run_id)
     if run:
+        if worker_id and (run.status != "running" or run.worker_id != worker_id):
+            return False
         if run.status == "running" and "heartbeat_at" not in values:
             values["heartbeat_at"] = datetime.utcnow()
         for key, value in values.items():
             setattr(run, key, value)
         db.session.commit()
+        return True
+    return False
 
 
 def _train(app, run_id, project_id, user_id, worker_id=None):
@@ -42,11 +46,17 @@ def _train(app, run_id, project_id, user_id, worker_id=None):
             run = db.session.get(MlLabTrainingRun, run_id)
             if run is None:
                 return
-            run.status = "running"
+            # A worker whose lease was recovered must never take the job back
+            # from the newer owner. This fences late/interrupted workers.
+            if worker_id and (run.status != "running" or run.worker_id != worker_id):
+                return
+            attempt_number = run.attempts
+            if worker_id is None:
+                run.status = "running"
+                run.worker_id = run.worker_id
             run.progress = 5
             run.message = "Preparing your labelled images"
             run.started_at = run.started_at or datetime.utcnow()
-            run.worker_id = worker_id or run.worker_id
             run.heartbeat_at = datetime.utcnow()
             db.session.commit()
 
@@ -66,18 +76,18 @@ def _train(app, run_id, project_id, user_id, worker_id=None):
 
             x = np.stack([_features(record.storage_key) for record, _ in records])
             y = np.asarray([class_name for _, class_name in records])
-            _set_status(run_id, progress=35, message="Splitting the dataset for evaluation")
+            _set_status(run_id, worker_id=worker_id, progress=35, message="Splitting the dataset for evaluation")
 
             x_train, x_test, y_train, y_test = train_test_split(
                 x, y, test_size=0.2, random_state=42, stratify=y
             )
-            _set_status(run_id, progress=55, message="Training the image classifier")
+            _set_status(run_id, worker_id=worker_id, progress=55, message="Training the image classifier")
             model = make_pipeline(
                 StandardScaler(),
                 SVC(kernel="rbf", C=3.0, gamma="scale", probability=True, random_state=42),
             )
             model.fit(x_train, y_train)
-            _set_status(run_id, progress=85, message="Evaluating and saving your model")
+            _set_status(run_id, worker_id=worker_id, progress=85, message="Evaluating and saving your model")
 
             predictions = model.predict(x_test)
             probabilities = model.predict_proba(x_test)
@@ -88,7 +98,15 @@ def _train(app, run_id, project_id, user_id, worker_id=None):
             )
             matrix = confusion_matrix(y_test, predictions, labels=class_names).tolist()
 
-            model_key = f"users/{user_id}/projects/{project_id}/models/run-{run_id}.joblib"
+            model_suffix = f"-attempt-{attempt_number}" if worker_id else ""
+            model_key = (
+                f"users/{user_id}/projects/{project_id}/models/"
+                f"run-{run_id}{model_suffix}.joblib"
+            )
+            # Refresh the lease immediately before the external write.
+            db.session.refresh(run)
+            if worker_id and (run.status != "running" or run.worker_id != worker_id):
+                return
             artifact_buffer = BytesIO()
             joblib.dump(
                 {"model": model, "class_names": class_names},
@@ -101,6 +119,18 @@ def _train(app, run_id, project_id, user_id, worker_id=None):
             )
 
             run = db.session.get(MlLabTrainingRun, run_id)
+            if worker_id and (
+                run is None or run.status != "running" or run.worker_id != worker_id
+            ):
+                # Attempt-specific object keys prevent this stale worker from
+                # overwriting the current attempt's artifact.
+                try:
+                    delete_objects(model_key)
+                except Exception:
+                    app.logger.exception("Could not remove stale model artifact for run %s", run_id)
+                return
+            if run is None:
+                return
             run.status = "completed"
             run.progress = 100
             run.message = "Training completed"
@@ -126,6 +156,7 @@ def _train(app, run_id, project_id, user_id, worker_id=None):
             db.session.rollback()
             _set_status(
                 run_id,
+                worker_id=worker_id,
                 status="failed",
                 progress=100,
                 message="Training could not be completed",

@@ -480,4 +480,4 @@ jobs:
         run: flask --app run.py db heads
 
       - name: 🧪 Run PostgreSQL Worker Concurrency Tests
-        run: python -m unittest tests.test_ml_lab_training_worker_postgres -v
+        run: python -m unittest discover -s tests -p 'test_ml_lab_training_worker_postgres.py' -v

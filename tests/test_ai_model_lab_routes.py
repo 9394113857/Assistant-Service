@@ -26,11 +26,43 @@ class AiModelLabRouteTests(unittest.TestCase):
         self.context.push()
         db.create_all()
         self.client = self.app.test_client()
+        self.storage_objects = {}
+        self.storage_patches = [
+            patch("app.services.ml_lab_image_storage.upload_bytes", side_effect=self.fake_upload),
+            patch("app.services.ml_lab_image_storage.download_bytes", side_effect=self.fake_download),
+            patch("app.services.ml_lab_image_storage.delete_objects", side_effect=self.fake_delete),
+            patch("app.services.ml_lab_image_storage.delete_prefix", side_effect=self.fake_delete_prefix),
+            patch("app.services.ml_lab_storage.upload_bytes", side_effect=self.fake_upload),
+            patch("app.services.ml_lab_storage.download_bytes", side_effect=self.fake_download),
+        ]
+        for storage_patch in self.storage_patches:
+            storage_patch.start()
 
     def tearDown(self):
+        for storage_patch in self.storage_patches:
+            storage_patch.stop()
         db.session.remove()
         db.drop_all()
         self.context.pop()
+
+
+    def fake_upload(self, key, content, content_type="application/octet-stream"):
+        self.storage_objects[key] = bytes(content)
+        return key
+
+    def fake_download(self, key):
+        if key not in self.storage_objects:
+            raise FileNotFoundError(key)
+        return self.storage_objects[key]
+
+    def fake_delete(self, *keys):
+        for key in keys:
+            self.storage_objects.pop(key, None)
+
+    def fake_delete_prefix(self, prefix):
+        for key in list(self.storage_objects):
+            if key.startswith(prefix.rstrip("/") + "/"):
+                self.storage_objects.pop(key, None)
 
     def png_upload(self, filename="sample.png", size=(640, 320)):
         image = Image.new("RGB", size, (120, 40, 200))
@@ -57,7 +89,7 @@ class AiModelLabRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
 
     @patch("app.routes.ai_model_lab_routes.requests.get")
-    def test_workspace_creates_temporary_session(self, get_profile):
+    def test_workspace_creates_session_with_permanent_projects(self, get_profile):
         get_profile.return_value = self.mock_profile()
         response = self.client.get(
             "/api/v1/ml-lab/session/current",
@@ -65,7 +97,7 @@ class AiModelLabRouteTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
         payload = response.get_json()
-        self.assertEqual(payload["retention"], "temporary")
+        self.assertEqual(payload["retention"], "permanent")
         self.assertEqual(payload["projects"], [])
         self.assertEqual(MlLabSession.query.count(), 1)
 
@@ -113,16 +145,17 @@ class AiModelLabRouteTests(unittest.TestCase):
         self.assertEqual(MlLabProject.query.count(), 1)
 
     @patch("app.routes.ai_model_lab_routes.requests.get")
-    def test_logout_cleanup_deletes_only_current_users_workspace(self, get_profile):
+    def test_logout_ends_session_but_preserves_user_projects(self, get_profile):
         get_profile.return_value = self.mock_profile()
         session = MlLabSession(user_id=101, expires_at=__import__("datetime").datetime.utcnow())
         db.session.add(session)
         db.session.flush()
-        db.session.add(MlLabProject(
+        project = MlLabProject(
             session_id=session.id,
             user_id=101,
-            name="Temporary project",
-        ))
+            name="Durable project",
+        )
+        db.session.add(project)
         db.session.commit()
 
         response = self.client.delete(
@@ -130,8 +163,16 @@ class AiModelLabRouteTests(unittest.TestCase):
             headers=self.headers(),
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(MlLabSession.query.count(), 0)
-        self.assertEqual(MlLabProject.query.count(), 0)
+        self.assertEqual(MlLabSession.query.count(), 1)
+        self.assertEqual(MlLabSession.query.first().status, "ended")
+        self.assertEqual(MlLabProject.query.count(), 1)
+
+        listed = self.client.get(
+            "/api/v1/ml-lab/projects",
+            headers=self.headers(),
+        )
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual([item["name"] for item in listed.get_json()["items"]], ["Durable project"])
 
     @patch("app.routes.ai_model_lab_routes.requests.get")
     def test_seller_role_is_rejected(self, get_profile):

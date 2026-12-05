@@ -337,11 +337,16 @@ class AiModelLabRouteTests(unittest.TestCase):
         self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.mimetype, "image/jpeg")
 
-        deleted = self.client.delete(
-            f"/api/v1/ml-lab/images/{image['id']}",
-            headers=self.headers(),
-        )
+        with patch(
+            "app.routes.ai_model_lab_routes.delete_objects",
+            side_effect=self.fake_delete,
+        ):
+            deleted = self.client.delete(
+                f"/api/v1/ml-lab/images/{image['id']}",
+                headers=self.headers(),
+            )
         self.assertEqual(deleted.status_code, 200)
+        self.assertEqual(deleted.get_json()["storage_cleanup"], "completed")
         self.assertEqual(MlLabImage.query.count(), 0)
 
 

@@ -70,6 +70,29 @@ class MlLabTrainingWorkerTests(unittest.TestCase):
         self.assertEqual(stored.worker_id, "current-worker")
         self.assertEqual(stored.attempts, 2)
 
+    def test_failed_training_restores_project_status(self):
+        run = self._queued_run()
+        run.status = "running"
+        run.worker_id = "worker-one"
+        run.attempts = 1
+        db.session.commit()
+        run_id = run.id
+        project_id = run.project_id
+        user_id = run.user_id
+
+        _train(
+            self.app,
+            run_id,
+            project_id,
+            user_id,
+            worker_id="worker-one",
+        )
+
+        stored_run = db.session.get(MlLabTrainingRun, run_id)
+        stored_project = db.session.get(MlLabProject, project_id)
+        self.assertEqual(stored_run.status, "failed")
+        self.assertEqual(stored_project.status, "draft")
+
     def test_expired_worker_lease_requeues_job(self):
         run = self._queued_run()
         run.status = "running"

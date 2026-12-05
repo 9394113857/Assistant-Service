@@ -26,10 +26,10 @@ def _features(storage_key):
     return values
 
 
-def _set_status(run_id, worker_id=None, **values):
+def _set_status(run_id, expected_worker_id=None, **values):
     run = db.session.get(MlLabTrainingRun, run_id)
     if run:
-        if worker_id and (run.status != "running" or run.worker_id != worker_id):
+        if expected_worker_id and (run.status != "running" or run.worker_id != expected_worker_id):
             return False
         if run.status == "running" and "heartbeat_at" not in values:
             values["heartbeat_at"] = datetime.utcnow()
@@ -53,7 +53,6 @@ def _train(app, run_id, project_id, user_id, worker_id=None):
             attempt_number = run.attempts
             if worker_id is None:
                 run.status = "running"
-                run.worker_id = run.worker_id
             run.progress = 5
             run.message = "Preparing your labelled images"
             run.started_at = run.started_at or datetime.utcnow()
@@ -76,7 +75,7 @@ def _train(app, run_id, project_id, user_id, worker_id=None):
 
             x = np.stack([_features(record.storage_key) for record, _ in records])
             y = np.asarray([class_name for _, class_name in records])
-            _set_status(run_id, worker_id=worker_id, progress=35, message="Splitting the dataset for evaluation")
+            _set_status(run_id, expected_worker_id=worker_id, progress=35, message="Splitting the dataset for evaluation")
 
             x_train, x_test, y_train, y_test = train_test_split(
                 x, y, test_size=0.2, random_state=42, stratify=y
@@ -156,7 +155,7 @@ def _train(app, run_id, project_id, user_id, worker_id=None):
             db.session.rollback()
             _set_status(
                 run_id,
-                worker_id=worker_id,
+                expected_worker_id=worker_id,
                 status="failed",
                 progress=100,
                 message="Training could not be completed",

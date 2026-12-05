@@ -48,6 +48,30 @@ class ImageUrlFetchTests(unittest.TestCase):
         response.release_conn.assert_called_once()
         pool.close.assert_called_once()
 
+    @patch("app.services.ml_lab_image_storage.time.monotonic", side_effect=[0, 0, 21])
+    @patch("app.services.ml_lab_image_storage.urllib3.HTTPSConnectionPool")
+    @patch("app.services.ml_lab_image_storage.socket.getaddrinfo")
+    def test_total_download_deadline_rejects_slow_trickling_response(
+        self, getaddrinfo, pool_factory, monotonic
+    ):
+        getaddrinfo.return_value = [
+            (2, 1, 6, "", ("93.184.216.34", 443))
+        ]
+        response = Mock()
+        response.status = 200
+        response.headers = {"Content-Type": "image/jpeg"}
+        response.stream.return_value = [b"first chunk"]
+        pool = pool_factory.return_value
+        pool.urlopen.return_value = response
+
+        with self.assertRaisesRegex(ImageValidationError, "took too long"):
+            fetch_and_process_image_url(
+                "https://images.example.com/slow.jpg", 101, 22
+            )
+
+        response.release_conn.assert_called_once()
+        pool.close.assert_called_once()
+
     @patch("app.services.ml_lab_image_storage.socket.getaddrinfo")
     def test_private_dns_destination_is_rejected(self, getaddrinfo):
         getaddrinfo.return_value = [

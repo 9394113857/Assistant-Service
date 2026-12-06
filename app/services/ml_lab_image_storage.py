@@ -293,6 +293,31 @@ def fetch_image_bytes_from_url(url):
     return raw, filename[:255]
 
 
+
+def make_prediction_preview(raw):
+    """Return the same oriented, padded 224x224 image shape used for prediction."""
+    try:
+        with Image.open(io.BytesIO(raw)) as source:
+            if source.format not in ALLOWED_FORMATS:
+                raise ImageValidationError("Use a JPG, PNG or WEBP image")
+            if source.width * source.height > MAX_IMAGE_PIXELS:
+                raise ImageValidationError("Image dimensions are too large")
+            source.verify()
+        with Image.open(io.BytesIO(raw)) as source:
+            image = ImageOps.exif_transpose(source).convert("RGB")
+            image.thumbnail(MODEL_SIZE, Image.Resampling.LANCZOS)
+            canvas = Image.new("RGB", MODEL_SIZE, (255, 255, 255))
+            canvas.paste(image, ((MODEL_SIZE[0] - image.width) // 2,
+                                 (MODEL_SIZE[1] - image.height) // 2))
+            output = io.BytesIO()
+            canvas.save(output, format="JPEG", quality=88, optimize=True)
+            return output.getvalue()
+    except ImageValidationError:
+        raise
+    except (UnidentifiedImageError, OSError, ValueError,
+            Image.DecompressionBombError, Image.DecompressionBombWarning):
+        raise ImageValidationError("This URL did not provide a valid JPG, PNG or WEBP image")
+
 def fetch_and_process_image_url(url, user_id, project_id):
     """Import a direct image URL or extract a safe image from a public webpage."""
     raw, filename = fetch_image_bytes_from_url(url)

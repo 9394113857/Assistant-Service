@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+import base64
 
 import os
 
@@ -15,7 +16,7 @@ from app.models.ml_lab_session import MlLabSession
 from app.models.ml_lab_image import MlLabImage
 from app.models.ml_lab_training_run import MlLabTrainingRun
 from app.models.ml_lab_storage_deletion import MlLabStorageDeletion
-from app.services.ml_lab_image_storage import process_and_store_image, fetch_and_process_image_url, fetch_image_bytes_from_url, open_image, delete_image_files, delete_project_files, ImageValidationError
+from app.services.ml_lab_image_storage import process_and_store_image, fetch_and_process_image_url, fetch_image_bytes_from_url, make_prediction_preview, open_image, delete_image_files, delete_project_files, ImageValidationError
 from app.services.ml_lab_storage import (
     StorageConfigurationError,
     StorageOperationError,
@@ -714,6 +715,7 @@ def predict_project_image_url(project_id):
 
     try:
         image_bytes, filename = fetch_image_bytes_from_url(source_url)
+        preview_bytes = make_prediction_preview(image_bytes)
         prediction = predict_image(run.model_key, BytesIO(image_bytes))
     except ImageValidationError as exc:
         return jsonify({"error": str(exc)}), 400
@@ -725,4 +727,7 @@ def predict_project_image_url(project_id):
     prediction["source"] = "url"
     prediction["filename"] = filename
     prediction["dataset_saved"] = False
+    prediction["preview_data_url"] = (
+        "data:image/jpeg;base64," + base64.b64encode(preview_bytes).decode("ascii")
+    )
     return jsonify(prediction), 200

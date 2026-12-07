@@ -14,6 +14,7 @@ from flask_jwt_extended import (
     verify_jwt_in_request,
 )
 from flask_jwt_extended.exceptions import JWTExtendedException
+from sqlalchemy import text
 
 from app.extensions import db
 from app.models.assistant_training_log import AssistantTrainingLog
@@ -205,6 +206,33 @@ def admin_required(view):
             return jsonify({"error": "Invalid reviewer identity"}), 403
         return view(reviewer_id=reviewer_id, *args, **kwargs)
     return wrapped
+
+
+@assistant_bp.get("/admin/db-identity")
+@admin_required
+def database_identity_diagnostic(reviewer_id):
+    """Return database role identity only when the temporary diagnostic is enabled."""
+    enabled = os.getenv("DB_IDENTITY_DIAGNOSTIC_ENABLED", "false").strip().lower()
+    if enabled not in {"1", "true", "yes", "on"}:
+        return jsonify({"error": "Not found"}), 404
+
+    try:
+        identity = db.session.execute(
+            text(
+                "SELECT current_user AS current_user, "
+                "session_user AS session_user"
+            )
+        ).mappings().one()
+        return jsonify({
+            "database_identity": {
+                "current_user": identity["current_user"],
+                "session_user": identity["session_user"],
+            }
+        }), 200
+    except Exception:
+        db.session.rollback()
+        # Do not return database error details or connection information.
+        return jsonify({"error": "Database identity check failed"}), 503
 
 
 @assistant_bp.post("/chat")

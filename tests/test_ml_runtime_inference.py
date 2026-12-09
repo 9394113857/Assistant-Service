@@ -96,7 +96,28 @@ class RuntimeMLIntentTests(unittest.TestCase):
 
         result = detect_intent_with_source("add this product to my cart")
 
-        self.assertEqual(result, ("add_to_cart", 0.96, "rule_v4", "rule"))
+        self.assertEqual(result, ("add_to_cart", 0.96, "rule_v5", "rule"))
+
+    @patch("app.services.intent_service.get_model")
+    def test_explicit_natural_language_actions_override_conflicting_ml_predictions(self, mock_get_model):
+        cases = {
+            "I want to buy this product": ("add_to_cart", 0.96),
+            "Display my recent purchases": ("show_orders", 0.96),
+            "Where is my latest package?": ("track_order", 0.97),
+            "I don\x27t want this order anymore": ("cancel_order", 0.97),
+        }
+        for message, (expected_intent, expected_confidence) in cases.items():
+            with self.subTest(message=message):
+                model = FakeRuntimeModel(
+                    "view_cart",
+                    self.probability_row("view_cart", 0.99),
+                )
+                mock_get_model.return_value = (model, "ml_five_intent_v1")
+                result = detect_intent_with_source(message)
+                self.assertEqual(
+                    result,
+                    (expected_intent, expected_confidence, "rule_v5", "rule"),
+                )
 
     def test_ml_cannot_invent_cart_add_or_order_cancellation_actions(self):
         for intent in ("add_to_cart", "cancel_order"):
@@ -121,7 +142,7 @@ class RuntimeMLIntentTests(unittest.TestCase):
 
         result = detect_intent_with_source("track my order")
 
-        self.assertEqual(result, ("track_order", 0.92, "rule_v4", "rule"))
+        self.assertEqual(result, ("track_order", 0.97, "rule_v5", "rule"))
 
 
     @patch("app.services.assistant_orchestrator.get_chat_product_cards", return_value=([], []))

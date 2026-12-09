@@ -32,7 +32,12 @@ class OrderHandler(BaseIntentHandler):
         text = (message or "").lower()
 
         try:
-            if re.search(r"\b(cancel|cancellation)\b", text):
+            cancellation_request = (
+                r"\b(cancel|cancellation)\b|"
+                r"\b(?:i\s+)?(?:do not|don\x27t|dont|no longer)\s+(?:want|need)\s+"
+                r"(?:this|that|the|my)\s+(?:order|purchase)\b"
+            )
+            if re.search(cancellation_request, text):
                 return self._cancel(base, headers, message)
             detail_match = re.search(r"\border\s*#?\s*(\d+)\b", text)
             if re.search(r"\b(details?|items?)\b", text):

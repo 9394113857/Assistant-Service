@@ -62,8 +62,24 @@ def _detect_rule_intent(message: str):
         return "checkout_confirm", 0.98, "rule_v5"
     if re.search(r"\b(checkout|proceed to checkout|go to checkout)\b", msg):
         return "checkout", 0.97, "rule_v5"
-    if re.search(r"\b(cancel|cancellation)\b.*\b(order|purchase)\b|\b(cancel my (?:last|latest) order)\b", msg):
+    if re.search(
+        r"\b(cancel|cancellation)\b.*\b(order|purchase)\b|"
+        r"\b(cancel my (?:last|latest|recent) order)\b|"
+        r"\b(?:i\s+)?(?:do not|don\x27t|dont|no longer)\s+(?:want|need)\s+"
+        r"(?:this|that|the|my)\s+(?:order|purchase)\b",
+        msg,
+    ):
         return "cancel_order", 0.97, "rule_v5"
+    # Delivery and parcel questions must be classified before the broad factual-question rule.
+    track_order_pattern = (
+        r"\b(track|tracking)\b|"
+        r"\b(?:delivery|shipment)\s+(?:status|update|details)\b|"
+        r"\bstatus\s+of\s+(?:my|the)\s+(?:(?:latest|recent|last)\s+)?order\b|"
+        r"\bwhere(?:\x27s| is)\s+(?:(?:my|the)\s+)?(?:(?:latest|recent|last)\s+)?(?:package|parcel|shipment|order)\b"
+    )
+    if re.search(track_order_pattern, msg):
+        return "track_order", 0.97, "rule_v5"
+
     if re.search(r"\b(order|orders)\b.*\b(details?|items?)\b|\b(details?|items?)\b.*\b(order|orders)\b", msg):
         return "show_order_details", 0.94, "rule_v5"
 
@@ -91,8 +107,12 @@ def _detect_rule_intent(message: str):
     if re.search(quantity_action, msg) and re.search(quantity_target, msg):
         return "update_cart_quantity", 0.98, "rule_v5"
 
-    if re.search(r"\b(add|put|move|include)\b.*\b(cart|basket)\b", msg):
-        return "add_to_cart", 0.96, "rule_v4"
+    buy_product_pattern = (
+        r"\b(?:i\s+)?(?:want|would like|wish)\s+to\s+(?:buy|purchase)\s+"
+        r"(?:(?:this|that|the|a|an)\s+)?(?:product|item|one)\b"
+    )
+    if re.search(r"\b(add|put|move|include)\b.*\b(cart|basket)\b", msg) or re.search(buy_product_pattern, msg):
+        return "add_to_cart", 0.96, "rule_v5"
     if re.search(r"\b(cart|basket)\b", msg):
         return "view_cart", 0.94, "rule_v4"
 
@@ -133,21 +153,20 @@ def _detect_rule_intent(message: str):
         if re.search(pattern, msg):
             return intent, 0.94, "rule_v4"
 
-    if re.search(r"\b(track|tracking)\b", msg):
-        return "track_order", 0.92, "rule_v4"
-
-    if re.search(r"\b(order|orders)\b", msg):
-        return "show_orders", 0.92, "rule_v4"
-
-    if re.search(r"\b(costliest|most expensive|highest[- ]priced|highest price|priciest|dearest)\b", msg):
-        return "costliest_product", 0.94, "rule_v4"
-
+    # Recommendation requests based on purchase history must remain recommendations,
+    # not be swallowed by the broader purchase-history lookup below.
     if re.search(
         r"\b(personalized|personalised|my recommendations|recommendations for me|"
         r"based on my (orders|history|purchases)|recommend|recommendation|suggest)\b",
         msg,
     ):
         return "recommend_product", 0.92, "rule_v4"
+
+    if re.search(r"\b(order|orders|purchase|purchases)\b", msg):
+        return "show_orders", 0.96, "rule_v5"
+
+    if re.search(r"\b(costliest|most expensive|highest[- ]priced|highest price|priciest|dearest)\b", msg):
+        return "costliest_product", 0.94, "rule_v4"
 
     if re.search(
         r"\b(help me choose|help choosing|choose a suitable|select a product|"

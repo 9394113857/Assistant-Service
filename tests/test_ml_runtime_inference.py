@@ -1,7 +1,8 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from app.services.intent_service import detect_intent_with_source
+from app.services.assistant_orchestrator import process_user_message
 from app.services.ml_intent_scope import INITIAL_ML_INTENTS
 
 
@@ -109,6 +110,46 @@ class RuntimeMLIntentTests(unittest.TestCase):
         result = detect_intent_with_source("track my order")
 
         self.assertEqual(result, ("track_order", 0.92, "rule_v4", "rule"))
+
+
+    @patch("app.services.assistant_orchestrator.get_chat_product_cards", return_value=([], []))
+    @patch("app.services.assistant_orchestrator.get_intent_handler")
+    @patch("app.services.assistant_orchestrator.resolve_followup", side_effect=lambda message, context: message)
+    @patch("app.services.assistant_orchestrator.detect_intent_with_source")
+    @patch("app.services.assistant_orchestrator.AssistantTrainingLog")
+    @patch("app.services.assistant_orchestrator.ChatMessage")
+    @patch("app.services.assistant_orchestrator.ChatSession")
+    @patch("app.services.assistant_orchestrator.db")
+    def test_orchestrator_routes_using_ml_and_returns_detection_metadata(
+        self,
+        mock_db,
+        mock_chat_session,
+        mock_chat_message,
+        mock_training_log,
+        mock_detect,
+        mock_followup,
+        mock_handler_factory,
+        mock_product_cards,
+    ):
+        session = MagicMock(id=321)
+        mock_chat_session.query.filter_by.return_value.order_by.return_value.first.return_value = session
+        mock_chat_message.query.filter_by.return_value.order_by.return_value.limit.return_value.all.return_value = []
+        mock_detect.return_value = ("track_order", 0.88, "ml_five_intent_v1", "ml")
+        mock_handler_factory.return_value.handle.return_value = "Your order is being tracked."
+
+        result = process_user_message(42, "parcel 12345 current location please")
+
+        self.assertEqual(result["intent"], "track_order")
+        self.assertEqual(result["confidence"], 0.88)
+        self.assertEqual(result["model_version"], "ml_five_intent_v1")
+        self.assertEqual(result["detection_source"], "ml")
+        mock_handler_factory.assert_called_once_with("track_order")
+        mock_handler_factory.return_value.handle.assert_called_once_with(
+            user_id=42,
+            message="parcel 12345 current location please",
+        )
+        mock_db.session.commit.assert_called()
+
 
 
 if __name__ == "__main__":

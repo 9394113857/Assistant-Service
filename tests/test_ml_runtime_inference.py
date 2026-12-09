@@ -96,7 +96,7 @@ class RuntimeMLIntentTests(unittest.TestCase):
 
         result = detect_intent_with_source("add this product to my cart")
 
-        self.assertEqual(result, ("add_to_cart", 0.96, "rule_v4", "rule"))
+        self.assertEqual(result, ("add_to_cart", 0.96, "rule_v5", "rule"))
 
     @patch("app.services.intent_service.get_model")
     def test_explicit_natural_language_actions_override_conflicting_ml_predictions(self, mock_get_model):

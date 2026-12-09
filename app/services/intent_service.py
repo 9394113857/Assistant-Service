@@ -1,4 +1,14 @@
+import logging
+import math
 import re
+
+from app.services.ml_intent_scope import INITIAL_ML_INTENTS, model_matches_initial_scope
+from app.services.ml_model_loader import get_model
+
+logger = logging.getLogger(__name__)
+
+ML_CONFIDENCE_THRESHOLD = 0.60
+RULE_OVERRIDE_THRESHOLD = 0.95
 
 """Rule-based intent detection for the web assistant.
 
@@ -6,7 +16,7 @@ Keep intent names aligned with app/services/intent_registry.py.
 """
 
 
-def detect_intent(message: str):
+def _detect_rule_intent(message: str):
     """Return (intent, confidence_score, model_version)."""
     msg = re.sub(r"\s+", " ", (message or "").lower().strip())
 
@@ -183,3 +193,89 @@ def detect_intent(message: str):
         return "general_knowledge", 0.82, "rule_v4"
 
     return "unknown", 0.0, "rule_v4"
+
+
+
+def detect_intent_with_source(message: str):
+    """Detect an intent using the validated ML model for its five approved classes.
+
+    Deterministic rules continue to own intents outside the ML scope. For the
+    five ML intents, a sufficiently confident model prediction is used unless
+    it conflicts with a very strong existing rule for a sensitive cart/order
+    action. Any missing, invalid, low-confidence, or failing model safely
+    falls back to the existing rule detector.
+    """
+    rule_intent, rule_confidence, rule_version = _detect_rule_intent(message)
+    normalized = re.sub(r"\\s+", " ", (message or "").lower().strip())
+
+    if not normalized:
+        return rule_intent, rule_confidence, rule_version, "rule"
+
+    # Preserve every existing deterministic intent outside the initial
+    # five-class model. The five-class classifier must not absorb them.
+    if rule_intent not in INITIAL_ML_INTENTS and rule_intent != "unknown":
+        return rule_intent, rule_confidence, rule_version, "rule"
+
+    model, loaded_model_version = get_model()
+    if model is None:
+        return rule_intent, rule_confidence, rule_version, "rule"
+
+    try:
+        if not model_matches_initial_scope(model):
+            logger.warning("Runtime ML model rejected because its classes do not match the approved scope.")
+            return rule_intent, rule_confidence, rule_version, "rule"
+
+        predicted_values = model.predict([normalized])
+        probability_values = model.predict_proba([normalized])
+        classes = getattr(model, "classes_", None)
+        if classes is None:
+            named_steps = getattr(model, "named_steps", {})
+            classifier = named_steps.get("classifier") if hasattr(named_steps, "get") else None
+            classes = getattr(classifier, "classes_", None)
+
+        class_names = [str(label) for label in classes]
+        if not predicted_values or not probability_values or not probability_values[0]:
+            raise ValueError("The ML model returned an empty prediction.")
+
+        predicted_intent = str(predicted_values[0])
+        if predicted_intent not in class_names:
+            raise ValueError("The ML prediction is outside the approved class list.")
+
+        probability_row = list(probability_values[0])
+        if len(probability_row) != len(class_names):
+            raise ValueError("The ML probability output does not match the model classes.")
+
+        confidence = float(probability_row[class_names.index(predicted_intent)])
+        if not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0:
+            raise ValueError("The ML model returned an invalid confidence score.")
+
+        if confidence < ML_CONFIDENCE_THRESHOLD:
+            return rule_intent, rule_confidence, rule_version, "rule"
+
+        # Keep high-confidence existing cart/order rules as a safety guard
+        # when the ML model disagrees. A future model-quality milestone can
+        # relax this only after per-class evaluation proves it safe.
+        if (
+            rule_intent in INITIAL_ML_INTENTS
+            and rule_confidence >= RULE_OVERRIDE_THRESHOLD
+            and predicted_intent != rule_intent
+        ):
+            logger.info(
+                "ML prediction %s overridden by strong rule %s (confidence %.3f).",
+                predicted_intent,
+                rule_intent,
+                rule_confidence,
+            )
+            return rule_intent, rule_confidence, rule_version, "rule"
+
+        return predicted_intent, confidence, loaded_model_version, "ml"
+
+    except Exception:
+        logger.exception("Runtime ML intent prediction failed; using rule-based fallback.")
+        return rule_intent, rule_confidence, rule_version, "rule"
+
+
+def detect_intent(message: str):
+    """Backward-compatible three-value interface for existing callers."""
+    intent, confidence, version, _source = detect_intent_with_source(message)
+    return intent, confidence, version

@@ -276,6 +276,5 @@ def detect_intent_with_source(message: str):
 
 
 def detect_intent(message: str):
-    """Backward-compatible three-value interface for existing callers."""
-    intent, confidence, version, _source = detect_intent_with_source(message)
-    return intent, confidence, version
+    """Return the legacy deterministic rule result for compatibility callers."""
+    return _detect_rule_intent(message)

@@ -252,6 +252,17 @@ def detect_intent_with_source(message: str):
         if confidence < ML_CONFIDENCE_THRESHOLD:
             return rule_intent, rule_confidence, rule_version, "rule"
 
+        # The model may not invent a consequential mutation. Adding to a
+        # cart and cancelling an order require the existing explicit rule
+        # signal; the ML model may confirm that signal, but cannot create it.
+        if predicted_intent in {"add_to_cart", "cancel_order"} and rule_intent != predicted_intent:
+            logger.info(
+                "ML mutation prediction %s blocked because the explicit rule signal was %s.",
+                predicted_intent,
+                rule_intent,
+            )
+            return rule_intent, rule_confidence, rule_version, "rule"
+
         # Keep high-confidence existing cart/order rules as a safety guard
         # when the ML model disagrees. A future model-quality milestone can
         # relax this only after per-class evaluation proves it safe.

@@ -268,6 +268,12 @@ def detect_intent_with_source(message: str):
             )
             return rule_intent, rule_confidence, rule_version, "rule"
 
+        logger.info(
+            "Runtime ML intent detected: intent=%s confidence=%.3f model_version=%s",
+            predicted_intent,
+            confidence,
+            loaded_model_version,
+        )
         return predicted_intent, confidence, loaded_model_version, "ml"
 
     except Exception:

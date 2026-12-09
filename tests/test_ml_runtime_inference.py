@@ -98,6 +98,18 @@ class RuntimeMLIntentTests(unittest.TestCase):
 
         self.assertEqual(result, ("add_to_cart", 0.96, "rule_v4", "rule"))
 
+    def test_ml_cannot_invent_cart_add_or_order_cancellation_actions(self):
+        for intent in ("add_to_cart", "cancel_order"):
+            with self.subTest(intent=intent):
+                model = FakeRuntimeModel(
+                    intent,
+                    self.probability_row(intent, 0.90),
+                )
+                with patch("app.services.intent_service.get_model", return_value=(model, "ml_five_intent_v1")):
+                    result = detect_intent_with_source("shipment parcel 123 whereabouts")
+
+                self.assertEqual(result, ("unknown", 0.0, "rule_v4", "rule"))
+
     @patch("app.services.intent_service.get_model")
     def test_prediction_exception_falls_back_without_breaking_chat(self, mock_get_model):
         model = FakeRuntimeModel(

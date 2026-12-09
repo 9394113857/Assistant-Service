@@ -3,7 +3,7 @@ from app.models.chat_session import ChatSession
 from app.models.chat_message import ChatMessage
 from app.models.assistant_training_log import AssistantTrainingLog
 
-from app.services.intent_service import detect_intent
+from app.services.intent_service import detect_intent_with_source
 from app.services.intent_registry import get_intent_handler
 from app.services.followup_resolver import resolve_followup
 from app.services.tool_router import get_chat_product_cards
@@ -46,6 +46,7 @@ def process_user_message(user_id, message):
             "intent": "unknown",
             "confidence": 0.0,
             "model_version": "rule_v3",
+            "detection_source": "rule",
         }
 
     session = (
@@ -80,7 +81,7 @@ def process_user_message(user_id, message):
     db.session.commit()
 
     resolved_message = resolve_followup(message, conversation_context)
-    intent, confidence_score, model_version = detect_intent(resolved_message)
+    intent, confidence_score, model_version, detection_source = detect_intent_with_source(resolved_message)
 
     if confidence_score is None or confidence_score < CONFIDENCE_THRESHOLD:
         intent = "unknown"
@@ -113,6 +114,7 @@ def process_user_message(user_id, message):
         "intent": intent,
         "confidence": confidence_score,
         "model_version": model_version,
+        "detection_source": detection_source,
         "products": products,
         "related_products": related_products,
     }

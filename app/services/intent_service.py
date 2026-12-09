@@ -153,6 +153,8 @@ def _detect_rule_intent(message: str):
         if re.search(pattern, msg):
             return intent, 0.94, "rule_v4"
 
+    # Recommendation requests based on purchase history must remain recommendations,
+    # not be swallowed by the broader purchase-history lookup below.
     if re.search(r"\b(order|orders|purchase|purchases)\b", msg):
         return "show_orders", 0.96, "rule_v5"
 

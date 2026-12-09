@@ -155,18 +155,18 @@ def _detect_rule_intent(message: str):
 
     # Recommendation requests based on purchase history must remain recommendations,
     # not be swallowed by the broader purchase-history lookup below.
-    if re.search(r"\b(order|orders|purchase|purchases)\b", msg):
-        return "show_orders", 0.96, "rule_v5"
-
-    if re.search(r"\b(costliest|most expensive|highest[- ]priced|highest price|priciest|dearest)\b", msg):
-        return "costliest_product", 0.94, "rule_v4"
-
     if re.search(
         r"\b(personalized|personalised|my recommendations|recommendations for me|"
         r"based on my (orders|history|purchases)|recommend|recommendation|suggest)\b",
         msg,
     ):
         return "recommend_product", 0.92, "rule_v4"
+
+    if re.search(r"\b(order|orders|purchase|purchases)\b", msg):
+        return "show_orders", 0.96, "rule_v5"
+
+    if re.search(r"\b(costliest|most expensive|highest[- ]priced|highest price|priciest|dearest)\b", msg):
+        return "costliest_product", 0.94, "rule_v4"
 
     if re.search(
         r"\b(help me choose|help choosing|choose a suitable|select a product|"

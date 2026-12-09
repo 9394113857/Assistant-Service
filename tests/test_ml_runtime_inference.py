@@ -50,7 +50,7 @@ class RuntimeMLIntentTests(unittest.TestCase):
         mock_get_model.return_value = (model, "ml_five_intent_v1")
 
         intent, confidence, version, source = detect_intent_with_source(
-            "Where is shipment number 12345 right now?"
+            "parcel 12345 current location please"
         )
 
         self.assertEqual(intent, "track_order")

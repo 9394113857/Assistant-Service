@@ -48,6 +48,7 @@ class IntentServiceTests(unittest.TestCase):
             "suggest good phones": "recommend_product",
             "show my orders": "show_orders",
             "display my recent purchases": "show_orders",
+            "recommend products based on my past purchases": "recommend_product",
             "track my order": "track_order",
             "where is my latest package?": "track_order",
             "check delivery status of my order": "track_order",

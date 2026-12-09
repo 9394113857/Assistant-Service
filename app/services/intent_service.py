@@ -234,7 +234,7 @@ def detect_intent_with_source(message: str):
             classes = getattr(classifier, "classes_", None)
 
         class_names = [str(label) for label in classes]
-        if not predicted_values or not probability_values or not probability_values[0]:
+        if len(predicted_values) == 0 or len(probability_values) == 0 or len(probability_values[0]) == 0:
             raise ValueError("The ML model returned an empty prediction.")
 
         predicted_intent = str(predicted_values[0])

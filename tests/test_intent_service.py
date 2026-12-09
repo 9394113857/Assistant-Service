@@ -47,7 +47,13 @@ class IntentServiceTests(unittest.TestCase):
             "i need a budget laptop": "cheaper_product",
             "suggest good phones": "recommend_product",
             "show my orders": "show_orders",
+            "display my recent purchases": "show_orders",
             "track my order": "track_order",
+            "where is my latest package?": "track_order",
+            "check delivery status of my order": "track_order",
+            "cancel my recent order": "cancel_order",
+            "i don\x27t want this order anymore": "cancel_order",
+            "i want to buy this product": "add_to_cart",
             "recommend products for me": "recommend_product",
         }
         for message, expected in cases.items():

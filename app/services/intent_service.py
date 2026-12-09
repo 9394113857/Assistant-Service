@@ -206,7 +206,7 @@ def detect_intent_with_source(message: str):
     falls back to the existing rule detector.
     """
     rule_intent, rule_confidence, rule_version = _detect_rule_intent(message)
-    normalized = re.sub(r"\\s+", " ", (message or "").lower().strip())
+    normalized = re.sub(r"\s+", " ", (message or "").lower().strip())
 
     if not normalized:
         return rule_intent, rule_confidence, rule_version, "rule"

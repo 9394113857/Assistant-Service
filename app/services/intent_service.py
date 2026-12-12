@@ -107,6 +107,16 @@ def _detect_rule_intent(message: str):
     if re.search(quantity_action, msg) and re.search(quantity_target, msg):
         return "update_cart_quantity", 0.98, "rule_v5"
 
+    # A named-product purchase request is product discovery, not consent to
+    # mutate the cart. The shopper must use an explicit add-to-cart action.
+    named_purchase_pattern = (
+        r"\b(?:i\s+)?(?:want|would like|wish)\s+to\s+(?:buy|purchase)\s+"
+        r"(?!(?:this|that|the|a|an)\s+(?:product|item|one)\b)"
+        r"[a-z0-9][a-z0-9\s'&().-]*"
+    )
+    if re.search(named_purchase_pattern, msg):
+        return "product_detail", 0.92, "rule_v5"
+
     buy_product_pattern = (
         r"\b(?:i\s+)?(?:want|would like|wish)\s+to\s+(?:buy|purchase)\s+"
         r"(?:(?:this|that|the|a|an)\s+)?(?:product|item|one)\b"

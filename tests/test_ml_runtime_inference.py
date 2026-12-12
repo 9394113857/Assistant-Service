@@ -82,9 +82,11 @@ class RuntimeMLIntentTests(unittest.TestCase):
         )
         mock_get_model.return_value = (model, "ml_five_intent_v1")
 
-        result = detect_intent_with_source("show my cart")
+        with self.assertLogs("app.services.intent_service", level="INFO") as captured:
+            result = detect_intent_with_source("show my cart")
 
         self.assertEqual(result, ("view_cart", 0.94, "rule_v4", "rule"))
+        self.assertTrue(any("below confidence threshold" in line for line in captured.output))
 
     @patch("app.services.intent_service.get_model")
     def test_strong_cart_action_rule_overrides_conflicting_model_prediction(self, mock_get_model):
@@ -103,6 +105,9 @@ class RuntimeMLIntentTests(unittest.TestCase):
         cases = {
             "I want to buy this product": ("add_to_cart", 0.96),
             "Display my recent purchases": ("show_orders", 0.96),
+            "Can you tell me what I have purchased recently?": ("show_orders", 0.96),
+            "What have I purchased recently?": ("show_orders", 0.96),
+            "Show my purchase history": ("show_orders", 0.96),
             "Where is my latest package?": ("track_order", 0.97),
             "I don\x27t want this order anymore": ("cancel_order", 0.97),
         }

@@ -1,3 +1,5 @@
+import logging
+
 from app.extensions import db
 from app.models.chat_session import ChatSession
 from app.models.chat_message import ChatMessage
@@ -9,6 +11,8 @@ from app.services.followup_resolver import resolve_followup
 from app.services.tool_router import get_chat_product_cards
 
 CONFIDENCE_THRESHOLD = 0.60
+
+logger = logging.getLogger(__name__)
 
 # Account-specific commerce actions must remain protected for guest sessions.
 LOGIN_REQUIRED_INTENTS = {
@@ -82,6 +86,13 @@ def process_user_message(user_id, message):
 
     resolved_message = resolve_followup(message, conversation_context)
     intent, confidence_score, model_version, detection_source = detect_intent_with_source(resolved_message)
+    logger.info(
+        "Assistant intent detection: intent=%s confidence=%s model_version=%s source=%s",
+        intent,
+        confidence_score,
+        model_version,
+        detection_source,
+    )
 
     if confidence_score is None or confidence_score < CONFIDENCE_THRESHOLD:
         intent = "unknown"

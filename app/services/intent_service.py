@@ -172,7 +172,8 @@ def _detect_rule_intent(message: str):
     ):
         return "recommend_product", 0.92, "rule_v4"
 
-    if re.search(r"\b(order|orders|purchase|purchases)\b", msg):
+    # Match common purchase-history forms, including the past-tense "purchased".
+    if re.search(r"\b(order|orders|purchas(?:e|es|ed|ing))\b", msg):
         return "show_orders", 0.96, "rule_v5"
 
     if re.search(r"\b(costliest|most expensive|highest[- ]priced|highest price|priciest|dearest)\b", msg):
@@ -279,6 +280,15 @@ def detect_intent_with_source(message: str):
             raise ValueError("The ML model returned an invalid confidence score.")
 
         if confidence < ML_CONFIDENCE_THRESHOLD:
+            logger.info(
+                "Runtime ML prediction below confidence threshold: intent=%s confidence=%.3f "
+                "threshold=%.3f; falling back to rule intent=%s confidence=%.3f.",
+                predicted_intent,
+                confidence,
+                ML_CONFIDENCE_THRESHOLD,
+                rule_intent,
+                rule_confidence,
+            )
             return rule_intent, rule_confidence, rule_version, "rule"
 
         # The model may not invent a consequential mutation. Adding to a

@@ -42,7 +42,9 @@ class ProductHandler(BaseIntentHandler):
             ):
                 return "Which product would you like details or pricing for? Please mention its name."
 
-        if intent == "product_detail":
+        if intent in {"product_detail", "product_price"}:
+            # Both requests use the exact catalogue match; price responses may
+            # include the accompanying details and available variant information.
             return handle_product_detail_request(message)
 
         # product_stock must use the same live catalogue response as product listing.

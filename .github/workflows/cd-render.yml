@@ -427,6 +427,7 @@ jobs:
           EXPECTED_COMMIT: ${{ env.COMMIT }}
           EXPECTED_MODEL_ID: ${{ env.MODEL_ID }}
           EXPECTED_ARTIFACT_SHA256: ${{ env.ARTIFACT_SHA256 }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         shell: bash
         run: |
           set -euo pipefail
@@ -444,20 +445,29 @@ jobs:
           MODEL=$(jq -r '.model_id // empty' "$MANIFEST")
           ARTIFACT_SHA=$(jq -r '.artifact_sha256 // empty' "$MANIFEST")
           IMAGE_DIGEST_URL=$(jq -r '.image_digest_url // empty' "$MANIFEST")
+          IMAGE_DIGEST="${IMAGE_DIGEST_URL##*@sha256:}"
+          DOCKERHUB_USERNAME="${DOCKERHUB_USERNAME,,}"
           if [ "$TAG" != "$VERSION" ] ||
              [ "$COMMIT" != "$EXPECTED_COMMIT" ] ||
              [ "$MODEL" != "$EXPECTED_MODEL_ID" ] ||
              [ "$ARTIFACT_SHA" != "$EXPECTED_ARTIFACT_SHA256" ] ||
-             [[ ! "$IMAGE_DIGEST_URL" =~ @sha256:[a-f0-9]{64}$ ]]; then
-            echo "::error::Release image manifest does not match the exact Git tag/model artifact."
+             [[ ! "$IMAGE_DIGEST" =~ ^[a-f0-9]{64}$ ]] ||
+             [[ ! "$DOCKERHUB_USERNAME" =~ ^[a-z0-9]+([._-][a-z0-9]+)*$ ]]; then
+            echo "::error::Release manifest, Docker Hub namespace, or immutable digest is invalid."
             cat "$MANIFEST"
             exit 1
           fi
+
+          # Render requires a normalized Docker image reference. Rebuild the
+          # immutable reference from the trusted Docker Hub namespace and digest
+          # instead of forwarding Docker's registry alias (e.g. index.docker.io).
+          IMAGE_DIGEST_URL="docker.io/$DOCKERHUB_USERNAME/assistant-service@sha256:$IMAGE_DIGEST"
           echo "IMAGE_DIGEST_URL=$IMAGE_DIGEST_URL" >> "$GITHUB_ENV"
-          echo "Exact immutable image digest verified: $IMAGE_DIGEST_URL"
+          echo "Canonical immutable image digest verified: $IMAGE_DIGEST_URL"
 
       - name: 🚀 Trigger Exact Versioned Image Deployment
         env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
           RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
           IMAGE_DIGEST_URL: ${{ env.IMAGE_DIGEST_URL }}

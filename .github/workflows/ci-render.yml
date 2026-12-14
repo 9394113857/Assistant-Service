@@ -276,37 +276,124 @@ jobs:
     needs:
       - ci
     steps:
-      - name: 📦 Checkout Repository
+      - name: 📥 Checkout Repository
         uses: actions/checkout@v4
+
+      - name: 🔐 Verify trusted training run and exact candidate artifact
+        env:
+          GH_TOKEN: ${{ secrets.ASSISTANT_ML_PIPELINE_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_REF: ${{ github.head_ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          MANIFEST="models/model_manifest.json"
+          if [ ! -s "$MANIFEST" ]; then
+            if [[ "$EVENT_NAME" == "pull_request" && "$PR_HEAD_REF" == ml-model/model-* ]]; then
+              echo "::error::A model-only promotion PR must include its training manifest."
+              exit 1
+            fi
+            echo "Legacy artifact detected; no dynamic pipeline attestation is required."
+            exit 0
+          fi
+
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::ASSISTANT_ML_PIPELINE_TOKEN is required to verify private training-run provenance."
+            exit 1
+          fi
+
+          MODEL_ID=$(jq -er '.model_id' "$MANIFEST")
+          RUN_ID=$(jq -er '.training_run_id | tostring' "$MANIFEST")
+          TRAINING_COMMIT=$(jq -er '.training_commit' "$MANIFEST")
+          TRAINING_REPOSITORY=$(jq -er '.training_repository' "$MANIFEST")
+          EXPECTED_SHA=$(jq -er '.artifact.sha256' "$MANIFEST")
+
+          if [ "$TRAINING_REPOSITORY" != "9394113857/assistant-ml-pipeline" ] ||
+             [[ ! "$MODEL_ID" =~ ^model-[0-9]{4,}$ ]] ||
+             [[ ! "$RUN_ID" =~ ^[0-9]+$ ]] ||
+             [[ ! "$TRAINING_COMMIT" =~ ^[a-f0-9]{40}$ ]] ||
+             [[ ! "$EXPECTED_SHA" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "::error::Model manifest provenance fields are invalid or untrusted."
+            exit 1
+          fi
+
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            EXPECTED_BRANCH="ml-model/$MODEL_ID"
+            if [ "$PR_HEAD_REF" != "$EXPECTED_BRANCH" ]; then
+              echo "::error::Model PR branch must be exactly $EXPECTED_BRANCH."
+              exit 1
+            fi
+          fi
+
+          PIPELINE_REPO="9394113857/assistant-ml-pipeline"
+          PIPELINE_WORKFLOW_ID=$(gh api "repos/$PIPELINE_REPO/actions/workflows/retrain.yml" --jq '.id')
+          RUN_JSON=$(gh api "repos/$PIPELINE_REPO/actions/runs/$RUN_ID")
+          RUN_WORKFLOW_ID=$(printf '%s' "$RUN_JSON" | jq -r '.workflow_id')
+          RUN_HEAD_BRANCH=$(printf '%s' "$RUN_JSON" | jq -r '.head_branch')
+          RUN_HEAD_SHA=$(printf '%s' "$RUN_JSON" | jq -r '.head_sha')
+          RUN_STATUS=$(printf '%s' "$RUN_JSON" | jq -r '.status')
+          RUN_CONCLUSION=$(printf '%s' "$RUN_JSON" | jq -r '.conclusion')
+          RUN_EVENT=$(printf '%s' "$RUN_JSON" | jq -r '.event')
+
+          if [ "$RUN_WORKFLOW_ID" != "$PIPELINE_WORKFLOW_ID" ] ||
+             [ "$RUN_HEAD_BRANCH" != "main" ] ||
+             [ "$RUN_HEAD_SHA" != "$TRAINING_COMMIT" ] ||
+             [ "$RUN_STATUS" != "completed" ] ||
+             [ "$RUN_CONCLUSION" != "success" ] ||
+             [[ ! "$RUN_EVENT" =~ ^(workflow_dispatch|schedule|workflow_run)$ ]]; then
+            echo "::error::Manifest does not reference a successful trusted retrain.yml run on main."
+            echo "workflow=$RUN_WORKFLOW_ID/$PIPELINE_WORKFLOW_ID branch=$RUN_HEAD_BRANCH commit=$RUN_HEAD_SHA status=$RUN_STATUS conclusion=$RUN_CONCLUSION event=$RUN_EVENT"
+            exit 1
+          fi
+
+          CANDIDATE_DIR="$RUNNER_TEMP/trusted-model-candidate"
+          mkdir -p "$CANDIDATE_DIR"
+          gh run download "$RUN_ID" --repo "$PIPELINE_REPO" \
+            --name "assistant-model-candidate-$MODEL_ID-$RUN_ID" \
+            --dir "$CANDIDATE_DIR"
+
+          CANDIDATE_MODEL=$(find "$CANDIDATE_DIR" -type f -name "assistant_intent_model.pkl" -print -quit)
+          CANDIDATE_MANIFEST=$(find "$CANDIDATE_DIR" -type f -name "model_manifest.json" -print -quit)
+          if [ -z "$CANDIDATE_MODEL" ] || [ -z "$CANDIDATE_MANIFEST" ]; then
+            echo "::error::Trusted pipeline run artifact is missing the model or manifest."
+            exit 1
+          fi
+
+          PIPELINE_SHA=$(sha256sum "$CANDIDATE_MODEL" | awk '{print $1}')
+          PR_SHA=$(sha256sum models/assistant_intent_model.pkl | awk '{print $1}')
+          if [ "$PIPELINE_SHA" != "$EXPECTED_SHA" ] ||
+             [ "$PR_SHA" != "$EXPECTED_SHA" ] ||
+             ! cmp -s "$CANDIDATE_MANIFEST" "$MANIFEST"; then
+            echo "::error::Assistant-Service PR artifact is not byte-for-byte identical to the successful trusted pipeline run."
+            exit 1
+          fi
+
+          echo "Trusted model provenance verified: $MODEL_ID from pipeline run $RUN_ID ($TRAINING_COMMIT)."
+
       - name: 🐍 Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          cache: pip
+
       - name: 📦 Install Dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-      - name: 🔎 Validate Current or Promoted Model Contract
+          pip install -r requirements.txt
+
+      - name: 🧪 Validate Model Artifact and Manifest
         run: |
           python - <<'PY'
-          from app.services.ml_model_loader import load_model, get_model
-          loaded = load_model()
-          if loaded is None:
-              raise SystemExit("Model artifact failed loader compatibility/integrity validation.")
-          model, version = get_model()
-          if model is None or not version:
-              raise SystemExit("Validated model identity was not returned.")
-          print(f"Validated model identity: {version}")
-          print("Model artifact, class registry, manifest and SHA-256 checks passed.")
+          from app.services.ml_model_loader import load_model, get_model_classes
+          model, model_version = load_model()
+          if model is None:
+              raise SystemExit("The committed production model artifact failed validation.")
+          classes = get_model_classes(model)
+          if not classes:
+              raise SystemExit("The model artifact has no supported classes.")
+          print(f"Validated model identity: {model_version}")
+          print(f"Validated model classes: {classes}")
           PY
 
-  # ============================================================
-  # JOB 3: RESTRICTED MODEL-ONLY AUTO-MERGE
-  # ============================================================
-  # Source-code, handler, workflow, API, schema and dependency PRs are
-  # never auto-merged by this job. Only the two model files from the
-  # trusted ml-model/* promotion branch are eligible.
   auto-merge-model-pr:
     name: 🤖 Auto-Merge Verified Model-Only PR
     runs-on: ubuntu-latest

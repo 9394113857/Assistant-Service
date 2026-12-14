@@ -62,6 +62,8 @@ jobs:
               raise SystemExit("Merged model has fewer than two classes.")
           if not manifest.get("model_id"):
               raise SystemExit("Merged model identity is missing.")
+          if manifest.get("training_repository") != "9394113857/assistant-ml-pipeline":
+              raise SystemExit("Merged model did not originate from the trusted training repository.")
           with open("model_report.env", "w", encoding="utf-8") as output:
               output.write("model_id=" + manifest["model_id"] + "\n")
               output.write("model_classes=" + ", ".join(manifest["classes"]) + "\n")

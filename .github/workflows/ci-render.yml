@@ -340,6 +340,13 @@ jobs:
                 echo "::error::Model artifact or manifest changes are allowed only on branch $EXPECTED_BRANCH."
                 exit 1
               fi
+              ACTUAL_MODEL_FILES=$(printf '%s\\n' "$PR_FILES" | sed '/^$/d' | sort)
+              EXPECTED_MODEL_FILES=$(printf '%s\\n' "models/assistant_intent_model.pkl" "models/model_manifest.json" | sort)
+              if [ "$ACTUAL_MODEL_FILES" != "$EXPECTED_MODEL_FILES" ]; then
+                echo "::error::Model promotion PRs may change exactly the model artifact and manifest, with no additional files."
+                printf '%s\\n' "$ACTUAL_MODEL_FILES"
+                exit 1
+              fi
 
               git fetch origin main --depth=1
               MAIN_MANIFEST="$RUNNER_TEMP/main-model-manifest.json"

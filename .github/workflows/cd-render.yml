@@ -410,23 +410,60 @@ jobs:
       # --------------------------------------------------------
       # STEP 4: TRIGGER RENDER DEPLOYMENT
       # --------------------------------------------------------
+      - name: 🔎 Download and verify immutable release image digest
+        id: image_manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN_ID: ${{ env.CI_RUN_ID }}
+          VERSION: ${{ env.VERSION }}
+          EXPECTED_COMMIT: ${{ env.COMMIT }}
+          EXPECTED_MODEL_ID: ${{ env.MODEL_ID }}
+          EXPECTED_ARTIFACT_SHA256: ${{ env.ARTIFACT_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-image-manifest
+          gh run download "$CI_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "assistant-service-release-$VERSION-manifest" \
+            --dir release-image-manifest
+          MANIFEST="release-image-manifest/release-image-manifest.json"
+          if [ ! -s "$MANIFEST" ]; then
+            echo "::error::Immutable image manifest is missing from the successful Docker release run."
+            exit 1
+          fi
+          TAG=$(jq -r '.release_tag // empty' "$MANIFEST")
+          COMMIT=$(jq -r '.release_commit // empty' "$MANIFEST")
+          MODEL=$(jq -r '.model_id // empty' "$MANIFEST")
+          ARTIFACT_SHA=$(jq -r '.artifact_sha256 // empty' "$MANIFEST")
+          IMAGE_DIGEST_URL=$(jq -r '.image_digest_url // empty' "$MANIFEST")
+          if [ "$TAG" != "$VERSION" ] ||
+             [ "$COMMIT" != "$EXPECTED_COMMIT" ] ||
+             [ "$MODEL" != "$EXPECTED_MODEL_ID" ] ||
+             [ "$ARTIFACT_SHA" != "$EXPECTED_ARTIFACT_SHA256" ] ||
+             [[ ! "$IMAGE_DIGEST_URL" =~ @sha256:[a-f0-9]{64}$ ]]; then
+            echo "::error::Release image manifest does not match the exact Git tag/model artifact."
+            cat "$MANIFEST"
+            exit 1
+          fi
+          echo "IMAGE_DIGEST_URL=$IMAGE_DIGEST_URL" >> "$GITHUB_ENV"
+          echo "Exact immutable image digest verified: $IMAGE_DIGEST_URL"
+
       - name: 🚀 Trigger Exact Versioned Image Deployment
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
           RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          VERSION: ${{ env.VERSION }}
+          IMAGE_DIGEST_URL: ${{ env.IMAGE_DIGEST_URL }}
         shell: bash
         run: |
           set -euo pipefail
-          for key in RENDER_API_KEY RENDER_SERVICE_ID DOCKERHUB_USERNAME VERSION; do
+          for key in RENDER_API_KEY RENDER_SERVICE_ID IMAGE_DIGEST_URL; do
             if [ -z "${!key:-}" ]; then
               echo "::error::$key secret or release value is missing."
               exit 1
             fi
           done
 
-          IMAGE_URL="docker.io/${DOCKERHUB_USERNAME}/assistant-service:${VERSION}"
+          IMAGE_URL="$IMAGE_DIGEST_URL"
           REQUEST_BODY=$(jq -n --arg imageUrl "$IMAGE_URL" '{imageUrl:$imageUrl,clearCache:"do_not_clear"}')
           HTTP_STATUS=$(curl --silent --show-error \
             --output /tmp/render_response.json \
@@ -650,6 +687,7 @@ jobs:
             Live Version: ${{ env.LIVE_VERSION }}
             Expected Commit: ${{ env.COMMIT }}
             Live Commit: ${{ env.LIVE_COMMIT }}
+            Immutable Image Digest: ${{ env.RENDER_IMAGE_URL }}
             Expected Model ID: ${{ env.MODEL_ID }}
             Live Model ID: ${{ env.LIVE_MODEL_ID }}
             Expected Artifact SHA-256: ${{ env.ARTIFACT_SHA256 }}

@@ -34,16 +34,17 @@ SUPPORTED_REVIEW_INTENTS = (
     "weather",
 )
 
-# Backwards-compatible name for older imports; this is no longer a fixed scope.
-INITIAL_ML_INTENTS = SUPPORTED_REVIEW_INTENTS
-
-LEGACY_ML_INTENTS = frozenset({
+# Preserve the original five-class tuple for legacy callers and tests. New
+# runtime/model promotion logic must use SUPPORTED_REVIEW_INTENTS instead.
+INITIAL_ML_INTENTS = (
     "add_to_cart",
     "view_cart",
     "show_orders",
     "track_order",
     "cancel_order",
-})
+)
+
+LEGACY_ML_INTENTS = frozenset(INITIAL_ML_INTENTS)
 
 
 def get_model_classes(candidate):
@@ -70,5 +71,8 @@ def model_matches_supported_scope(candidate):
 
 
 def model_matches_initial_scope(candidate):
-    """Compatibility wrapper; now validates the dynamic trusted catalogue."""
-    return model_matches_supported_scope(candidate)
+    """Validate the original five-class artifact contract for legacy callers."""
+    classes = get_model_classes(candidate)
+    if not classes or len(classes) != len(INITIAL_ML_INTENTS):
+        return False
+    return set(classes) == set(INITIAL_ML_INTENTS)

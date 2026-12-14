@@ -284,6 +284,7 @@ jobs:
       - name: 🔐 Verify trusted training run and exact candidate artifact
         env:
           GH_TOKEN: ${{ secrets.ASSISTANT_ML_PIPELINE_TOKEN }}
+          LOCAL_GITHUB_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           PR_HEAD_REF: ${{ github.head_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -321,7 +322,11 @@ jobs:
           fi
 
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            PR_FILES=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" --jq '.[].filename')
+            PR_FILES=$(curl --fail --silent --show-error \
+              -H "Authorization: Bearer $LOCAL_GITHUB_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" \
+              | jq -r '.[].filename')
             MODEL_FILES_CHANGED=false
             if printf '%s\\n' "$PR_FILES" | grep -Fxq "models/assistant_intent_model.pkl" ||
                printf '%s\\n' "$PR_FILES" | grep -Fxq "models/model_manifest.json"; then

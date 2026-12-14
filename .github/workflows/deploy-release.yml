@@ -1,0 +1,394 @@
+name: 🚀 Controlled Assistant-Service Deploy and Rollback
+
+run-name: ${{ inputs.operation }} Assistant-Service ${{ inputs.target_type }} ${{ inputs.target_value }} by ${{ github.actor }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Deploy a release or roll back to an older release
+        type: choice
+        required: true
+        default: deploy
+        options:
+          - deploy
+          - rollback
+      target_type:
+        description: Select an immutable release tag, exact commit SHA, or model identity
+        type: choice
+        required: true
+        default: release_tag
+        options:
+          - release_tag
+          - commit_sha
+          - model_id
+      target_value:
+        description: Exact release tag, 40-character commit SHA, or model-0001 identity
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: assistant-service-production-deployment
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: 🚀 Resolve, Deploy and Verify Exact Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: 📥 Checkout Repository and Release Tags
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: 🔎 Resolve and Validate Exact Target
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPERATION: ${{ inputs.operation }}
+          TARGET_TYPE: ${{ inputs.target_type }}
+          TARGET_VALUE: ${{ inputs.target_value }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Production deployment workflow must be run from main."
+            exit 1
+          fi
+
+          git fetch --force origin main
+          git fetch --force --tags
+          MAIN_SHA=$(git rev-parse refs/remotes/origin/main)
+          TARGET_TAG=""
+          NEEDS_BUILD="false"
+          COMMIT=""
+          MODEL_ID=""
+          MODEL_SHA="legacy-unavailable"
+
+          resolve_manifest() {
+            local ref="$1"
+            local manifest
+            manifest=$(git show "$ref:models/model_manifest.json" 2>/dev/null || true)
+            if [ -n "$manifest" ]; then
+              MODEL_ID=$(printf '%s' "$manifest" | jq -r '.model_id // empty')
+              MODEL_SHA=$(printf '%s' "$manifest" | jq -r '.artifact.sha256 // empty')
+              if [ -z "$MODEL_ID" ] || [ -z "$MODEL_SHA" ]; then
+                echo "::error::Model manifest is incomplete at $ref."
+                exit 1
+              fi
+            else
+              MODEL_ID="ml_five_intent_v1"
+              MODEL_SHA="legacy-unavailable"
+            fi
+          }
+
+          verify_tag_release() {
+            local tag="$1"
+            local sha="$2"
+            local run_id
+            local jobs
+            local ci_result
+            local docker_result
+
+            run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci-render.yml/runs?head_sha=$sha&per_page=100" \
+              --jq ".workflow_runs[] | select(.head_branch == \"$tag\" and .event == \"push\" and .conclusion == \"success\") | .id" | head -n 1)
+            if [ -z "$run_id" ]; then
+              echo "::error::No successful version-tag CI run found for $tag."
+              exit 1
+            fi
+            jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100")
+            ci_result=$(printf '%s' "$jobs" | jq -r '[.jobs[] | select(.name == "🧪 Assistant Service CI")][0].conclusion // "missing"')
+            docker_result=$(printf '%s' "$jobs" | jq -r '[.jobs[] | select(.name == "🐳 Docker Build and Push")][0].conclusion // "missing"')
+            if [ "$ci_result" != "success" ] || [ "$docker_result" != "success" ]; then
+              echo "::error::The release tag must have successful CI and Docker publishing."
+              exit 1
+            fi
+            echo "$run_id"
+          }
+
+          case "$TARGET_TYPE" in
+            release_tag)
+              if [[ ! "$TARGET_VALUE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-].*)?$ ]]; then
+                echo "::error::Invalid semantic version release tag."
+                exit 1
+              fi
+              if ! git rev-parse --verify "refs/tags/$TARGET_VALUE^{commit}" >/dev/null 2>&1; then
+                echo "::error::Release tag does not exist."
+                exit 1
+              fi
+              TARGET_TAG="$TARGET_VALUE"
+              COMMIT=$(git rev-parse "refs/tags/$TARGET_TAG^{commit}")
+              git merge-base --is-ancestor "$COMMIT" "$MAIN_SHA" || {
+                echo "::error::Release tag commit is not part of main history."
+                exit 1
+              }
+              resolve_manifest "$TARGET_TAG"
+              RUN_ID=$(verify_tag_release "$TARGET_TAG" "$COMMIT")
+              IMAGE_TAG="$TARGET_TAG"
+              ;;
+            model_id)
+              if [[ ! "$TARGET_VALUE" =~ ^model-[0-9]{4,}$ ]]; then
+                echo "::error::Model identity must use the immutable model-0001 format."
+                exit 1
+              fi
+              matches=()
+              while IFS= read -r tag; do
+                [ -n "$tag" ] || continue
+                manifest=$(git show "$tag:models/model_manifest.json" 2>/dev/null || true)
+                if [ -n "$manifest" ] && [ "$(printf '%s' "$manifest" | jq -r '.model_id // empty')" = "$TARGET_VALUE" ]; then
+                  matches+=("$tag")
+                fi
+              done < <(git tag --list 'v*' --sort=-version:refname)
+              if [ "${#matches[@]}" -eq 0 ]; then
+                echo "::error::No released application tag contains model identity $TARGET_VALUE."
+                exit 1
+              fi
+              if [ "${#matches[@]}" -gt 1 ]; then
+                echo "::error::Model identity $TARGET_VALUE appears in multiple application releases: ${matches[*]}. Select an explicit release_tag; no release will be guessed."
+                exit 1
+              fi
+              TARGET_TAG="${matches[0]}"
+              COMMIT=$(git rev-parse "refs/tags/$TARGET_TAG^{commit}")
+              git merge-base --is-ancestor "$COMMIT" "$MAIN_SHA" || {
+                echo "::error::Resolved model release is not part of main history."
+                exit 1
+              }
+              resolve_manifest "$TARGET_TAG"
+              RUN_ID=$(verify_tag_release "$TARGET_TAG" "$COMMIT")
+              IMAGE_TAG="$TARGET_TAG"
+              ;;
+            commit_sha)
+              if [[ ! "$TARGET_VALUE" =~ ^[a-fA-F0-9]{40}$ ]]; then
+                echo "::error::Commit target must be a full 40-character SHA."
+                exit 1
+              fi
+              git cat-file -e "$TARGET_VALUE^{commit}" || {
+                echo "::error::Commit does not exist in this repository."
+                exit 1
+              }
+              COMMIT=$(git rev-parse "$TARGET_VALUE^{commit}")
+              git merge-base --is-ancestor "$COMMIT" "$MAIN_SHA" || {
+                echo "::error::Commit is not part of main history."
+                exit 1
+              }
+              RUN_ID=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci-render.yml/runs?head_sha=$COMMIT&per_page=100" \
+                --jq '.workflow_runs[] | select(.event == "push" and .conclusion == "success") | .id' | head -n 1)
+              if [ -z "$RUN_ID" ]; then
+                echo "::error::No successful CI run exists for this exact commit."
+                exit 1
+              fi
+              resolve_manifest "$COMMIT"
+              IMAGE_TAG="commit-$COMMIT"
+              NEEDS_BUILD="true"
+              ;;
+            *)
+              echo "::error::Unsupported target type."
+              exit 1
+              ;;
+          esac
+
+          echo "operation=$OPERATION" >> "$GITHUB_OUTPUT"
+          echo "target_type=$TARGET_TYPE" >> "$GITHUB_OUTPUT"
+          echo "target_value=$TARGET_VALUE" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$TARGET_TAG" >> "$GITHUB_OUTPUT"
+          echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
+          echo "model_id=$MODEL_ID" >> "$GITHUB_OUTPUT"
+          echo "model_sha256=$MODEL_SHA" >> "$GITHUB_OUTPUT"
+          echo "image_tag=$IMAGE_TAG" >> "$GITHUB_OUTPUT"
+          echo "needs_build=$NEEDS_BUILD" >> "$GITHUB_OUTPUT"
+          echo "ci_run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "Resolved operation=$OPERATION target=$TARGET_VALUE commit=$COMMIT model=$MODEL_ID image=$IMAGE_TAG"
+
+      - name: 📦 Checkout Exact Commit for Controlled Build
+        if: steps.target.outputs.needs_build == 'true'
+        run: |
+          git checkout --detach "${{ steps.target.outputs.commit }}"
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          manifest_path = Path("models/model_manifest.json")
+          if manifest_path.is_file():
+              manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+              model_id = manifest["model_id"]
+              model_classes = manifest["classes"]
+              artifact_sha256 = manifest["artifact"]["sha256"]
+          else:
+              model_id = "ml_five_intent_v1"
+              model_classes = ["add_to_cart", "view_cart", "show_orders", "track_order", "cancel_order"]
+              artifact_sha256 = "legacy-unavailable"
+          info = {
+              "version": "commit-${{ steps.target.outputs.commit }}",
+              "commit": "${{ steps.target.outputs.commit }}",
+              "branch": "controlled-commit-deployment",
+              "build_time_utc": os.environ.get("BUILD_TIME_UTC", "manual"),
+              "build_time_ist": os.environ.get("BUILD_TIME_IST", "manual"),
+              "model_id": model_id,
+              "model_classes": model_classes,
+              "artifact_sha256": artifact_sha256,
+          }
+          Path("build_info.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps(info, indent=2))
+          PY
+
+      - name: 🐳 Build and Publish Exact Commit Image
+        if: steps.target.outputs.needs_build == 'true'
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          IMAGE_TAG: ${{ steps.target.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
+          IMAGE_URL="docker.io/$DOCKERHUB_USERNAME/assistant-service:$IMAGE_TAG"
+          docker build -t "$IMAGE_URL" .
+          docker push "$IMAGE_URL"
+          echo "Published controlled exact-commit image: $IMAGE_URL"
+
+      - name: 🚀 Trigger Exact Render Image Deployment
+        id: render
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          IMAGE_TAG: ${{ steps.target.outputs.image_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in RENDER_API_KEY RENDER_SERVICE_ID DOCKERHUB_USERNAME IMAGE_TAG; do
+            if [ -z "${!key:-}" ]; then
+              echo "::error::$key is missing."
+              exit 1
+            fi
+          done
+          IMAGE_URL="docker.io/$DOCKERHUB_USERNAME/assistant-service:$IMAGE_TAG"
+          BODY=$(jq -n --arg imageUrl "$IMAGE_URL" '{imageUrl:$imageUrl,clearCache:"do_not_clear"}')
+          HTTP_STATUS=$(curl --silent --show-error --output /tmp/render-deploy.json --write-out "%{http_code}" \
+            --request POST --header "Authorization: Bearer $RENDER_API_KEY" \
+            --header "Accept: application/json" --header "Content-Type: application/json" \
+            --data "$BODY" --max-time 30 \
+            "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys")
+          if [ "$HTTP_STATUS" != "201" ] && [ "$HTTP_STATUS" != "202" ]; then
+            echo "::error::Render rejected the selected image deployment (HTTP $HTTP_STATUS)."
+            cat /tmp/render-deploy.json || true
+            exit 1
+          fi
+          DEPLOY_ID=$(jq -r '.id // empty' /tmp/render-deploy.json)
+          if [ -z "$DEPLOY_ID" ]; then
+            echo "::error::Render response did not include a deploy ID."
+            cat /tmp/render-deploy.json
+            exit 1
+          fi
+          echo "deploy_id=$DEPLOY_ID" >> "$GITHUB_OUTPUT"
+          echo "image_url=$IMAGE_URL" >> "$GITHUB_OUTPUT"
+          echo "Render accepted deployment $DEPLOY_ID for $IMAGE_URL"
+
+      - name: 🔎 Wait for Exact Render Deployment
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
+          DEPLOY_ID: ${{ steps.render.outputs.deploy_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEPLOY_URL="https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys/$DEPLOY_ID"
+          MAX_WAIT=900
+          ELAPSED=0
+          while [ "$ELAPSED" -lt "$MAX_WAIT" ]; do
+            HTTP_STATUS=$(curl --silent --show-error --output /tmp/render-status.json --write-out "%{http_code}" \
+              --header "Authorization: Bearer $RENDER_API_KEY" --header "Accept: application/json" \
+              "$DEPLOY_URL")
+            if [ "$HTTP_STATUS" != "200" ]; then
+              echo "::error::Render deploy status API returned HTTP $HTTP_STATUS."
+              cat /tmp/render-status.json || true
+              exit 1
+            fi
+            STATUS=$(jq -r '.status // empty' /tmp/render-status.json)
+            echo "Render deploy $DEPLOY_ID: ${STATUS:-unknown} after ${ELAPSED}s"
+            case "$STATUS" in
+              live) exit 0 ;;
+              build_failed|update_failed|pre_deploy_failed|canceled|deactivated)
+                echo "::error::Render deployment reached terminal status $STATUS."
+                cat /tmp/render-status.json
+                exit 1
+                ;;
+              created|queued|build_in_progress|pre_deploy_in_progress|update_in_progress)
+                sleep 10
+                ELAPSED=$((ELAPSED + 10))
+                ;;
+              *)
+                echo "::error::Unknown Render deployment status $STATUS."
+                exit 1
+                ;;
+            esac
+          done
+          echo "::error::Render deployment did not become live within $MAX_WAIT seconds."
+          exit 1
+
+      - name: ❤️ Verify Live Commit and Loaded Model Identity
+        id: health
+        env:
+          EXPECTED_COMMIT: ${{ steps.target.outputs.commit }}
+          EXPECTED_MODEL_ID: ${{ steps.target.outputs.model_id }}
+          EXPECTED_MODEL_SHA: ${{ steps.target.outputs.model_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          HEALTH_URL="https://assistant-service-g24j.onrender.com/"
+          HTTP_STATUS=$(curl --silent --show-error --output /tmp/assistant-health.json --write-out "%{http_code}" \
+            --connect-timeout 10 --max-time 20 "$HEALTH_URL" || true)
+          if [ "$HTTP_STATUS" != "200" ]; then
+            echo "::error::Assistant health endpoint returned HTTP $HTTP_STATUS."
+            cat /tmp/assistant-health.json || true
+            exit 1
+          fi
+          cat /tmp/assistant-health.json
+          LIVE_COMMIT=$(jq -r '.build.commit // empty' /tmp/assistant-health.json)
+          LIVE_MODEL_ID=$(jq -r '.build.model_id // empty' /tmp/assistant-health.json)
+          LIVE_MODEL_LOADED=$(jq -r '.build.model_loaded // false' /tmp/assistant-health.json)
+          LIVE_MODEL_SHA=$(jq -r '.build.artifact_sha256 // empty' /tmp/assistant-health.json)
+          if [ "$LIVE_COMMIT" != "$EXPECTED_COMMIT" ] ||
+             [ "$LIVE_MODEL_ID" != "$EXPECTED_MODEL_ID" ] ||
+             [ "$LIVE_MODEL_LOADED" != "true" ] ||
+             [ "$LIVE_MODEL_SHA" != "$EXPECTED_MODEL_SHA" ]; then
+            echo "::error::Live service does not match the exact requested commit/model artifact."
+            echo "Expected commit=$EXPECTED_COMMIT model=$EXPECTED_MODEL_ID sha=$EXPECTED_MODEL_SHA"
+            echo "Live commit=$LIVE_COMMIT model=$LIVE_MODEL_ID loaded=$LIVE_MODEL_LOADED sha=$LIVE_MODEL_SHA"
+            exit 1
+          fi
+          echo "Live service verified: commit=$LIVE_COMMIT model=$LIVE_MODEL_ID artifact=$LIVE_MODEL_SHA"
+
+      - name: 📧 Deployment or Rollback Result Email
+        if: always()
+        continue-on-error: true
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          secure: true
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          subject: "${{ inputs.operation == 'rollback' && '↩️ ROLLBACK' || '🚀 DEPLOYMENT' }} | Assistant-Service | ${{ steps.target.outputs.target_value }}"
+          to: ${{ secrets.MAIL_TO }}
+          cc: ${{ secrets.MAIL_CC }}
+          from: Assistant Service <${{ secrets.MAIL_USERNAME }}>
+          body: |
+            Assistant-Service controlled release operation: ${{ inputs.operation }}
+            Target type: ${{ inputs.target_type }}
+            Target value: ${{ inputs.target_value }}
+            Release tag: ${{ steps.target.outputs.release_tag || 'controlled commit image' }}
+            Commit: ${{ steps.target.outputs.commit }}
+            Model identity: ${{ steps.target.outputs.model_id }}
+            Artifact SHA-256: ${{ steps.target.outputs.model_sha256 }}
+            Render deploy ID: ${{ steps.render.outputs.deploy_id || 'not created' }}
+            Image: ${{ steps.render.outputs.image_url || 'not deployed' }}
+            Health verification: ${{ steps.health.outcome || 'not completed' }}
+            Workflow: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            This workflow never creates or moves a release tag. A commit-SHA target is published under an immutable commit-specific image tag.

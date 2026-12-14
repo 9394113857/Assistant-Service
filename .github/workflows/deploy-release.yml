@@ -532,8 +532,28 @@ jobs:
           echo "model_promotion_merge_commit=$LIVE_MODEL_MERGE_COMMIT" >> "$GITHUB_OUTPUT"
           echo "Live service verified: commit=$LIVE_COMMIT model=$LIVE_MODEL_ID artifact=$LIVE_MODEL_SHA"
 
-      - name: 📧 Deployment or Rollback Result Email
+      - name: 🛡️ Prevent duplicate manual deployment emails
+        id: email_guard
         if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARTIFACT_NAME="assistant-service-manual-deploy-email-sent-$RUN_ID"
+          EXISTING=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+            --jq "[.artifacts[] | select(.name == \"$ARTIFACT_NAME\" and .expired == false)] | length")
+          if [ "$EXISTING" -gt 0 ]; then
+            echo "send_email=false" >> "$GITHUB_OUTPUT"
+            echo "Manual deployment report for run $RUN_ID was already sent; duplicate suppressed."
+          else
+            echo "send_email=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 📧 Deployment or Rollback Result Email
+        id: manual_email
+        if: always() && steps.email_guard.outputs.send_email == 'true'
         continue-on-error: true
         uses: dawidd6/action-send-mail@v3
         with:
@@ -562,3 +582,17 @@ jobs:
             Health verification: ${{ steps.health.outcome || 'not completed' }}
             Workflow: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
             This workflow never creates or moves a release tag. A commit-SHA target is published under an immutable commit-specific image tag.
+
+      - name: 🧾 Record manual deployment email sent
+        if: steps.manual_email.outcome == 'success' && steps.email_guard.outputs.send_email == 'true'
+        run: |
+          printf 'Manual deployment report sent for run %s\\n' "${{ github.run_id }}" > manual-deployment-email-sent.txt
+
+      - name: 📦 Archive manual deployment email idempotency marker
+        if: steps.manual_email.outcome == 'success' && steps.email_guard.outputs.send_email == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: assistant-service-manual-deploy-email-sent-${{ github.run_id }}
+          path: manual-deployment-email-sent.txt
+          if-no-files-found: error
+          retention-days: 90

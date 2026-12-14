@@ -315,7 +315,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
-          IMAGE_URL="docker.io/$DOCKERHUB_USERNAME/assistant-service:$IMAGE_TAG"
+          IMAGE_URL="$IMAGE_DIGEST_URL"
           if docker manifest inspect "$IMAGE_URL" >/dev/null 2>&1; then
             docker pull "$IMAGE_URL"
             EXISTING_REVISION=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE_URL")
@@ -337,8 +337,7 @@ jobs:
         id: image
         env:
           GH_TOKEN: ${{ github.token }}
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          IMAGE_TAG: ${{ steps.target.outputs.image_tag }}
+          IMAGE_DIGEST_URL: ${{ steps.image.outputs.image_digest_url }}
           NEEDS_BUILD: ${{ steps.target.outputs.needs_build }}
           CI_RUN_ID: ${{ steps.target.outputs.ci_run_id }}
           TARGET_COMMIT: ${{ steps.target.outputs.commit }}
@@ -397,7 +396,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for key in RENDER_API_KEY RENDER_SERVICE_ID DOCKERHUB_USERNAME IMAGE_TAG; do
+          for key in RENDER_API_KEY RENDER_SERVICE_ID IMAGE_DIGEST_URL; do
             if [ -z "${!key:-}" ]; then
               echo "::error::$key is missing."
               exit 1

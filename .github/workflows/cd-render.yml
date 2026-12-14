@@ -373,22 +373,20 @@ jobs:
           fi
 
           COMMIT="$TAG_SHA"
-
-          case "$EVENT_NAME" in
-            workflow_run)
-              TRIGGER="Successful CI and Docker version-tag release"
-              ;;
-            schedule)
-              TRIGGER="Scheduled daily deployment (06:00 IST)"
-              ;;
-            workflow_dispatch)
-              TRIGGER="Manual deployment"
-              ;;
-            *)
-              echo "❌ Unsupported deployment trigger: $EVENT_NAME"
-              exit 1
-              ;;
-          esac
+          if [ -s models/model_manifest.json ]; then
+            MODEL_ID=$(jq -r '.model_id // empty' models/model_manifest.json)
+            MODEL_CLASSES=$(jq -r '.classes | join(", ")' models/model_manifest.json)
+            ARTIFACT_SHA256=$(jq -r '.artifact.sha256 // empty' models/model_manifest.json)
+          else
+            MODEL_ID="ml_five_intent_v1"
+            MODEL_CLASSES="add_to_cart, view_cart, show_orders, track_order, cancel_order"
+            ARTIFACT_SHA256="legacy-unavailable"
+          fi
+          if [ -z "$MODEL_ID" ]; then
+            echo "❌ Model identity is missing from the release."
+            exit 1
+          fi
+          TRIGGER="Successful CI and Docker version-tag release"
 
           BRANCH="main"
           SERVICE_URL="https://assistant-service-g24j.onrender.com/"
@@ -399,6 +397,9 @@ jobs:
           {
             echo "VERSION=$VERSION"
             echo "COMMIT=$COMMIT"
+            echo "MODEL_ID=$MODEL_ID"
+            echo "MODEL_CLASSES=$MODEL_CLASSES"
+            echo "ARTIFACT_SHA256=$ARTIFACT_SHA256"
             echo "BRANCH=$BRANCH"
             echo "SERVICE_URL=$SERVICE_URL"
             echo "DEPLOY_TIME_UTC=$DEPLOY_TIME_UTC"
@@ -587,6 +588,7 @@ jobs:
           LIVE_COMMIT=""
           LIVE_VERSION=""
           LIVE_MODEL_ID=""
+          MODEL_LOADED="false"
           EXPECTED_MODEL_ID="$MODEL_ID"
 
           echo "Checking application exactly once: $HEALTH_URL"

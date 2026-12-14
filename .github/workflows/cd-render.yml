@@ -427,6 +427,7 @@ jobs:
           EXPECTED_COMMIT: ${{ env.COMMIT }}
           EXPECTED_MODEL_ID: ${{ env.MODEL_ID }}
           EXPECTED_ARTIFACT_SHA256: ${{ env.ARTIFACT_SHA256 }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         shell: bash
         run: |
           set -euo pipefail

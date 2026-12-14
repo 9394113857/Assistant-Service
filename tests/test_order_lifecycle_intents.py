@@ -47,6 +47,9 @@ class OrderLifecycleIntentTests(unittest.TestCase):
             self.assertNotIn(intent, INITIAL_ML_INTENTS)
             self.assertIn(intent, INTENT_HANDLER_MAP)
 
+    def test_every_reviewable_intent_has_a_registered_handler(self):
+        self.assertTrue(set(SUPPORTED_REVIEW_INTENTS).issubset(set(INTENT_HANDLER_MAP)))
+
 
 if __name__ == "__main__":
     unittest.main()

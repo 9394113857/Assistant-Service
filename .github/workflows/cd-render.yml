@@ -10,42 +10,31 @@
 #
 # DEPLOYMENT STRATEGY
 #
-# THREE CONTROLLED CD TRIGGERS
-#    1. Release: successful CI workflow completion for a v* tag.
-#    2. Manual: workflow_dispatch from the main branch.
-#    3. Schedule: daily at 06:00 Asia/Kolkata (00:30 UTC).
+# ONE AUTOMATIC RELEASE CD TRIGGER
+#    - Successful CI and Docker release workflow completion for a newly-created v* tag.
+#    - Historical releases, exact commits and rollbacks use deploy-release.yml.
 #
 # RELEASE SAFETY
 #    - Every trigger resolves a version-tag CI run.
 #    - Both CI validation and Docker Build/Push jobs must succeed.
-#    - Manual/scheduled runs select the newest version-tag CI run
-#      and stop if that newest release attempt did not succeed.
-#    - The selected Git tag must match the CI run commit.
-#    - Release-triggered CD additionally requires the tag to match
-#      current main HEAD. Manual/scheduled CD deploy the latest
-#      successfully published release, even if main has newer
-#      unreleased commits.
-#    - CI pushes the immutable version image first, then updates
-#      :latest. Render pulls :latest only after the release gate.
+##    - The selected Git tag must match the CI run commit.
+#    - Release-triggered CD requires the tag to match current main HEAD.
+#    - CI pushes the immutable version image; CD deploys that exact version tag.
 #
 # IMPORTANT:
 #    - Branch pushes and pull requests do not trigger CD.
 #    - A successful CI validation alone is not a Docker release.
-#    - All three CD paths verify BOTH required CI/Docker jobs.
+#    - The release path verifies BOTH required CI/Docker jobs.
 #    - CD emails are sent only after health and live-commit verification.
-#    - The Render deploy hook redeploys the configured image
-#      reference; it does not select a Docker tag itself.
-#    - Keep Render configured to use
-#      <DOCKERHUB_USERNAME>/assistant-service:latest.
+#    - Render receives an exact immutable imageUrl through its Deploy API.
 #
 # REQUIRED GITHUB CONFIGURATION:
-#    Secret: RENDER_DEPLOY_HOOK
-#    Secret: RENDER_API_KEY (Render Deploys: Read permission)
+#    Secret: RENDER_API_KEY (Render Deploys: Read + Write permission)
 #    Secret: RENDER_SERVICE_ID
 #
-# The deploy hook starts the image-backed deployment and returns its
-# deploy ID. CD polls Render's deploy API until that exact deploy is
-# live (or reaches a terminal failure) before one application health check.
+# The Render API starts the exact versioned image deployment and returns its
+# deploy ID. CD polls that deployment until it is live, then verifies the
+# application commit, loaded model identity and artifact SHA-256.
 #
 # CI workflow uses its own Docker Hub secrets:
 #    DOCKERHUB_USERNAME
@@ -106,9 +95,7 @@ jobs:
       # --------------------------------------------------------
       # STEP 1: RESOLVE AND VERIFY A SUCCESSFUL DOCKER RELEASE
       # --------------------------------------------------------
-      # Manual/scheduled runs scan actual Git tags and CI history.
-      # A matching branch name is not enough: both required jobs
-      # must succeed, and the run SHA must match the actual tag SHA.
+      # Verify the completed tag CI/Docker workflow and exact tag SHA.
       # Branch runs with a colliding v* name have Docker skipped and
       # are ignored. A real tag release with failed CI/Docker stops.
       - name: 🔎 Verify CI And Docker Release Jobs

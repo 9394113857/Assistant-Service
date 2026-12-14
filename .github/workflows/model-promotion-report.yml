@@ -1,0 +1,171 @@
+name: 📧 Assistant ML Model Promotion Report
+
+on:
+  pull_request:
+    types:
+      - closed
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+
+concurrency:
+  group: assistant-model-promotion-report-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: 📧 Report merged model promotion
+    if: >-
+      github.event.pull_request.merged == true
+      && github.event.pull_request.base.ref == 'main'
+      && startsWith(github.event.pull_request.head.ref, 'ml-model/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: 📥 Checkout exact merge commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 1
+
+      - name: 🔎 Verify exact model-only merge and manifest
+        id: model
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(
+            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[].filename'
+          )
+          if [ "${#files[@]}" -ne 2 ] ||
+             ! printf '%s\n' "${files[@]}" | grep -Fxq "models/assistant_intent_model.pkl" ||
+             ! printf '%s\n' "${files[@]}" | grep -Fxq "models/model_manifest.json"; then
+            echo "::error::Merged promotion PR did not contain exactly the approved model files."
+            exit 1
+          fi
+          python - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+
+          artifact = Path("models/assistant_intent_model.pkl")
+          manifest_path = Path("models/model_manifest.json")
+          if not artifact.is_file() or not manifest_path.is_file():
+              raise SystemExit("Merged model artifact or manifest is missing.")
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+          if manifest.get("artifact", {}).get("sha256") != digest:
+              raise SystemExit("Merged artifact SHA-256 does not match the manifest.")
+          if len(manifest.get("classes", [])) < 2:
+              raise SystemExit("Merged model has fewer than two classes.")
+          if not manifest.get("model_id"):
+              raise SystemExit("Merged model identity is missing.")
+          if manifest.get("training_repository") != "9394113857/assistant-ml-pipeline":
+              raise SystemExit("Merged model did not originate from the trusted training repository.")
+          with open("model_report.env", "w", encoding="utf-8") as output:
+              output.write("model_id=" + manifest["model_id"] + "\n")
+              output.write("model_classes=" + ", ".join(manifest["classes"]) + "\n")
+              output.write("model_class_count=" + str(len(manifest["classes"])) + "\n")
+              output.write("model_accuracy=" + str(manifest["metrics"]["accuracy"]) + "\n")
+              output.write("model_macro_f1=" + str(manifest["metrics"]["macro_f1"]) + "\n")
+              output.write("model_per_class_metrics=" + json.dumps(manifest["metrics"]["per_class"], sort_keys=True) + "\n")
+              output.write("model_sha256=" + digest + "\n")
+              output.write("training_run_id=" + str(manifest.get("training_run_id", "unknown")) + "\n")
+              output.write("training_commit=" + str(manifest.get("training_commit", "unknown")) + "\n")
+          PY
+          cat model_report.env >> "$GITHUB_OUTPUT"
+          echo "Merged model manifest and artifact hash verified."
+
+      - name: 🛡️ Prevent duplicate model promotion emails
+        id: email_guard
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARTIFACT_NAME="model-promotion-email-sent-pr-$PR_NUMBER"
+          EXISTING=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+            --jq "[.artifacts[] | select(.name == \"$ARTIFACT_NAME\" and .expired == false)] | length")
+          if [ "$EXISTING" -gt 0 ]; then
+            echo "send_email=false" >> "$GITHUB_OUTPUT"
+            echo "Promotion email for PR #$PR_NUMBER was already sent; duplicate suppressed."
+          else
+            echo "send_email=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 📧 Send model promotion email
+        id: promotion_email
+        if: success() && steps.email_guard.outputs.send_email == 'true'
+        continue-on-error: true
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          secure: true
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          subject: "🧠 MODEL PROMOTED | ${{ steps.model.outputs.model_id }} | Assistant-Service"
+          to: ${{ secrets.MAIL_TO }}
+          cc: ${{ secrets.MAIL_CC }}
+          from: Assistant Service <${{ secrets.MAIL_USERNAME }}>
+          body: |
+            🧠 ASSISTANT ML MODEL PROMOTION MERGED
+
+            Repository: ${{ github.repository }}
+            Model identity: ${{ steps.model.outputs.model_id }}
+            Registered classes trained: ${{ steps.model.outputs.model_class_count }}
+            Classes: ${{ steps.model.outputs.model_classes }}
+            Accuracy: ${{ steps.model.outputs.model_accuracy }}
+            Macro F1: ${{ steps.model.outputs.model_macro_f1 }}
+            Per-class precision/recall/F1/support: ${{ steps.model.outputs.model_per_class_metrics }}
+            Artifact SHA-256: ${{ steps.model.outputs.model_sha256 }}
+            Training run ID: ${{ steps.model.outputs.training_run_id }}
+            Training commit: ${{ steps.model.outputs.training_commit }}
+
+            Pull request: ${{ github.event.pull_request.html_url }}
+            Merge commit: ${{ github.event.pull_request.merge_commit_sha }}
+
+            STATUS: Model artifact is merged into Assistant-Service main.
+            PRODUCTION: Not deployed. Review the model metrics and then create a new immutable Assistant-Service release tag. Tag-triggered CI/CD will publish and deploy the exact release image.
+            Manual deployment/rollback workflow: ${{ github.server_url }}/${{ github.repository }}/actions/workflows/deploy-release.yml
+            Report run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+      - name: 🧾 Record successful promotion email
+        if: steps.promotion_email.outcome == 'success' && steps.email_guard.outputs.send_email == 'true'
+        run: |
+          printf 'Promotion email sent for PR #%s\\n' "${{ github.event.pull_request.number }}" > promotion-email-sent.txt
+
+      - name: 📦 Archive promotion email idempotency marker
+        if: steps.promotion_email.outcome == 'success' && steps.email_guard.outputs.send_email == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: model-promotion-email-sent-pr-${{ github.event.pull_request.number }}
+          path: promotion-email-sent.txt
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: 📧 Promotion report validation failure email
+        if: failure()
+        continue-on-error: true
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          secure: true
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          subject: "🚨 MODEL PROMOTION REPORT VALIDATION FAILED | Assistant-Service"
+          to: ${{ secrets.MAIL_TO }}
+          cc: ${{ secrets.MAIL_CC }}
+          from: Assistant Service <${{ secrets.MAIL_USERNAME }}>
+          body: |
+            The merged model promotion could not be verified.
+            PR: ${{ github.event.pull_request.html_url }}
+            Merge commit: ${{ github.event.pull_request.merge_commit_sha }}
+            Inspect the workflow before creating a release tag:
+            ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

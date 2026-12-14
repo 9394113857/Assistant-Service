@@ -118,15 +118,36 @@ def create_app(testing: bool = False, database_url: str | None = None):
         metadata_path = os.path.join(os.getcwd(), "build_info.json")
         try:
             with open(metadata_path, encoding="utf-8") as metadata_file:
-                return json.load(metadata_file)
+                info = json.load(metadata_file)
         except (OSError, json.JSONDecodeError):
-            return {
+            info = {
                 "version": os.getenv("APP_VERSION", "unknown"),
                 "commit": os.getenv("APP_COMMIT", "unknown"),
                 "branch": os.getenv("APP_BRANCH", "unknown"),
                 "build_time_utc": os.getenv("BUILD_TIME_UTC", "unknown"),
                 "build_time_ist": os.getenv("BUILD_TIME_IST", "unknown"),
             }
+
+        # Report the model actually loaded by this process, not merely the
+        # model identity copied into build metadata during image creation.
+        from .services.ml_model_loader import get_model
+        from .services.ml_intent_scope import get_model_classes
+
+        loaded_model, loaded_model_id = get_model()
+        info["model_id"] = loaded_model_id
+        info["model_loaded"] = loaded_model is not None
+        info["model_classes"] = list(get_model_classes(loaded_model) or ()) if loaded_model else []
+        if loaded_model is not None:
+            manifest_path = os.path.join(os.getcwd(), "models", "model_manifest.json")
+            try:
+                with open(manifest_path, encoding="utf-8") as manifest_file:
+                    manifest = json.load(manifest_file)
+                info["artifact_sha256"] = manifest.get("artifact", {}).get("sha256", "unknown")
+            except (OSError, json.JSONDecodeError):
+                info.setdefault("artifact_sha256", "legacy-unavailable")
+        else:
+            info["artifact_sha256"] = "unloaded"
+        return info
 
     @app.get("/")
     def health():
@@ -143,6 +164,8 @@ h1 {{color:#38bdf8}} .up {{color:#22c55e;font-weight:bold}} .label {{color:#94a3
 <p><span class="label">Version:</span> {html.escape(str(info.get("version", "unknown")))}</p>
 <p><span class="label">Commit:</span> <code>{html.escape(str(info.get("commit", "unknown")))}</code></p>
 <p><span class="label">Branch:</span> {html.escape(str(info.get("branch", "unknown")))}</p>
+<p><span class="label">Model:</span> {html.escape(str(info.get("model_id", "unknown")))}</p>
+<p><span class="label">Model Loaded:</span> {html.escape(str(info.get("model_loaded", False)))}</p>
 <p><span class="label">UTC:</span> {html.escape(str(info.get("build_time_utc", "unknown")))}</p>
 <p><span class="label">IST:</span> {html.escape(str(info.get("build_time_ist", "unknown")))}</p>
 </main></body></html>'''

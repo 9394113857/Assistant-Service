@@ -10,42 +10,31 @@
 #
 # DEPLOYMENT STRATEGY
 #
-# THREE CONTROLLED CD TRIGGERS
-#    1. Release: successful CI workflow completion for a v* tag.
-#    2. Manual: workflow_dispatch from the main branch.
-#    3. Schedule: daily at 06:00 Asia/Kolkata (00:30 UTC).
+# ONE AUTOMATIC RELEASE CD TRIGGER
+#    - Successful CI and Docker release workflow completion for a newly-created v* tag.
+#    - Historical releases, exact commits and rollbacks use deploy-release.yml.
 #
 # RELEASE SAFETY
 #    - Every trigger resolves a version-tag CI run.
 #    - Both CI validation and Docker Build/Push jobs must succeed.
-#    - Manual/scheduled runs select the newest version-tag CI run
-#      and stop if that newest release attempt did not succeed.
-#    - The selected Git tag must match the CI run commit.
-#    - Release-triggered CD additionally requires the tag to match
-#      current main HEAD. Manual/scheduled CD deploy the latest
-#      successfully published release, even if main has newer
-#      unreleased commits.
-#    - CI pushes the immutable version image first, then updates
-#      :latest. Render pulls :latest only after the release gate.
+##    - The selected Git tag must match the CI run commit.
+#    - Release-triggered CD requires the tag to match current main HEAD.
+#    - CI pushes the immutable version image; CD deploys that exact version tag.
 #
 # IMPORTANT:
 #    - Branch pushes and pull requests do not trigger CD.
 #    - A successful CI validation alone is not a Docker release.
-#    - All three CD paths verify BOTH required CI/Docker jobs.
+#    - The release path verifies BOTH required CI/Docker jobs.
 #    - CD emails are sent only after health and live-commit verification.
-#    - The Render deploy hook redeploys the configured image
-#      reference; it does not select a Docker tag itself.
-#    - Keep Render configured to use
-#      <DOCKERHUB_USERNAME>/assistant-service:latest.
+#    - Render receives an exact immutable imageUrl through its Deploy API.
 #
 # REQUIRED GITHUB CONFIGURATION:
-#    Secret: RENDER_DEPLOY_HOOK
-#    Secret: RENDER_API_KEY (Render Deploys: Read permission)
+#    Secret: RENDER_API_KEY (Render Deploys: Read + Write permission)
 #    Secret: RENDER_SERVICE_ID
 #
-# The deploy hook starts the image-backed deployment and returns its
-# deploy ID. CD polls Render's deploy API until that exact deploy is
-# live (or reaches a terminal failure) before one application health check.
+# The Render API starts the exact versioned image deployment and returns its
+# deploy ID. CD polls that deployment until it is live, then verifies the
+# application commit, loaded model identity and artifact SHA-256.
 #
 # CI workflow uses its own Docker Hub secrets:
 #    DOCKERHUB_USERNAME
@@ -69,12 +58,6 @@ on:
     types:
       - completed
 
-  # 2. Daily deployment at 06:00 IST (00:30 UTC).
-  schedule:
-    - cron: "30 0 * * *"
-
-  # 3. Allow an authorized user to start CD manually.
-  workflow_dispatch:
 
 
 # ============================================================
@@ -100,30 +83,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
-    # Permit only the three requested paths:
-    # - successful version-tag CI completion
-    # - daily schedule
-    # - manual dispatch from main
+    # Only a successful version-tag CI + Docker release may trigger normal CD.
+    # Explicit historical deploys and rollbacks use deploy-release.yml.
     if: >-
-      (
-        github.event_name == 'workflow_run' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'push' &&
-        startsWith(github.event.workflow_run.head_branch, 'v')
-      ) ||
-      github.event_name == 'schedule' ||
-      (
-        github.event_name == 'workflow_dispatch' &&
-        github.ref == 'refs/heads/main'
-      )
+      github.event_name == 'workflow_run'
+      && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.event == 'push'
+      && startsWith(github.event.workflow_run.head_branch, 'v')
 
     steps:
       # --------------------------------------------------------
       # STEP 1: RESOLVE AND VERIFY A SUCCESSFUL DOCKER RELEASE
       # --------------------------------------------------------
-      # Manual/scheduled runs scan actual Git tags and CI history.
-      # A matching branch name is not enough: both required jobs
-      # must succeed, and the run SHA must match the actual tag SHA.
+      # Verify the completed tag CI/Docker workflow and exact tag SHA.
       # Branch runs with a colliding v* name have Docker skipped and
       # are ignored. A real tag release with failed CI/Docker stops.
       - name: 🔎 Verify CI And Docker Release Jobs
@@ -212,7 +184,10 @@ jobs:
                   [.jobs[] | select(.name == "🧪 Assistant Service CI")][0].conclusion // "missing"
                 ')
                 CANDIDATE_DOCKER=$(printf '%s' "$CANDIDATE_JOBS" | jq -r '
-                  [.jobs[] | select(.name == "🐳 Docker Build and Push")][0].conclusion // "missing"
+                  [.jobs[] | select(.name == "🐳 Docker Release")][0].conclusion // "missing"
+                ')
+                CANDIDATE_MODEL_VALIDATION=$(printf '%s' "$CANDIDATE_JOBS" | jq -r '
+                  [.jobs[] | select(.name == "🧾 Model Artifact Validation")][0].conclusion // "missing"
                 ')
 
                 # A branch push can share a v* name with an actual tag.
@@ -225,9 +200,10 @@ jobs:
                 # back to an older release if this release did not pass.
                 if [ "$CANDIDATE_CONCLUSION" != "success" ] ||
                    [ "$CANDIDATE_CI" != "success" ] ||
-                   [ "$CANDIDATE_DOCKER" != "success" ]; then
+                   [ "$CANDIDATE_DOCKER" != "success" ] ||
+                   [ "$CANDIDATE_MODEL_VALIDATION" != "success" ]; then
                   echo "❌ Newest actual version-tag run did not complete both required jobs successfully."
-                  echo "Run: $CANDIDATE_ID | CI: $CANDIDATE_CI | Docker: $CANDIDATE_DOCKER | Overall: $CANDIDATE_CONCLUSION"
+                  echo "Run: $CANDIDATE_ID | CI: $CANDIDATE_CI | Model validation: $CANDIDATE_MODEL_VALIDATION | Docker: $CANDIDATE_DOCKER | Overall: $CANDIDATE_CONCLUSION"
                   exit 1
                 fi
 
@@ -294,15 +270,19 @@ jobs:
             [.jobs[] | select(.name == "🧪 Assistant Service CI")][0].conclusion // "missing"
           ')
           DOCKER_RESULT=$(printf '%s' "$JOBS_RESPONSE" | jq -r '
-            [.jobs[] | select(.name == "🐳 Docker Build and Push")][0].conclusion // "missing"
+            [.jobs[] | select(.name == "🐳 Docker Release")][0].conclusion // "missing"
+          ')
+          MODEL_VALIDATION_RESULT=$(printf '%s' "$JOBS_RESPONSE" | jq -r '
+            [.jobs[] | select(.name == "🧾 Model Artifact Validation")][0].conclusion // "missing"
           ')
 
           echo "Release tag: $RELEASE_TAG"
           echo "Release commit: $RELEASE_SHA"
           echo "CI validation result: $CI_RESULT"
+          echo "Model artifact validation result: $MODEL_VALIDATION_RESULT"
           echo "Docker release result: $DOCKER_RESULT"
 
-          if [ "$CI_RESULT" != "success" ] || [ "$DOCKER_RESULT" != "success" ]; then
+          if [ "$CI_RESULT" != "success" ] || [ "$MODEL_VALIDATION_RESULT" != "success" ] || [ "$DOCKER_RESULT" != "success" ]; then
             echo "❌ Both CI validation and Docker Build/Push must succeed."
             exit 1
           fi
@@ -388,22 +368,20 @@ jobs:
           fi
 
           COMMIT="$TAG_SHA"
-
-          case "$EVENT_NAME" in
-            workflow_run)
-              TRIGGER="Successful CI and Docker version-tag release"
-              ;;
-            schedule)
-              TRIGGER="Scheduled daily deployment (06:00 IST)"
-              ;;
-            workflow_dispatch)
-              TRIGGER="Manual deployment"
-              ;;
-            *)
-              echo "❌ Unsupported deployment trigger: $EVENT_NAME"
-              exit 1
-              ;;
-          esac
+          if [ -s models/model_manifest.json ]; then
+            MODEL_ID=$(jq -r '.model_id // empty' models/model_manifest.json)
+            MODEL_CLASSES=$(jq -r '.classes | join(", ")' models/model_manifest.json)
+            ARTIFACT_SHA256=$(jq -r '.artifact.sha256 // empty' models/model_manifest.json)
+          else
+            MODEL_ID="ml_five_intent_v1"
+            MODEL_CLASSES="add_to_cart, view_cart, show_orders, track_order, cancel_order"
+            ARTIFACT_SHA256="legacy-unavailable"
+          fi
+          if [ -z "$MODEL_ID" ]; then
+            echo "❌ Model identity is missing from the release."
+            exit 1
+          fi
+          TRIGGER="Successful CI and Docker version-tag release"
 
           BRANCH="main"
           SERVICE_URL="https://assistant-service-g24j.onrender.com/"
@@ -414,6 +392,9 @@ jobs:
           {
             echo "VERSION=$VERSION"
             echo "COMMIT=$COMMIT"
+            echo "MODEL_ID=$MODEL_ID"
+            echo "MODEL_CLASSES=$MODEL_CLASSES"
+            echo "ARTIFACT_SHA256=$ARTIFACT_SHA256"
             echo "BRANCH=$BRANCH"
             echo "SERVICE_URL=$SERVICE_URL"
             echo "DEPLOY_TIME_UTC=$DEPLOY_TIME_UTC"
@@ -427,7 +408,7 @@ jobs:
           echo "Commit: $COMMIT"
           echo "Branch: $BRANCH"
           echo "Trigger: $TRIGGER"
-          echo "Docker image expected by Render: assistant-service:latest"
+          echo "Exact Docker image selected for Render: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/assistant-service:$VERSION"
           echo "Verified CI run: $CI_RUN_ID"
           echo "Triggered by: $ACTOR"
           echo "UTC: $DEPLOY_TIME_UTC"
@@ -437,47 +418,90 @@ jobs:
       # --------------------------------------------------------
       # STEP 4: TRIGGER RENDER DEPLOYMENT
       # --------------------------------------------------------
-      - name: 🚀 Trigger Render Deployment
+      - name: 🔎 Download and verify immutable release image digest
+        id: image_manifest
         env:
-          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN_ID: ${{ env.CI_RUN_ID }}
+          VERSION: ${{ env.VERSION }}
+          EXPECTED_COMMIT: ${{ env.COMMIT }}
+          EXPECTED_MODEL_ID: ${{ env.MODEL_ID }}
+          EXPECTED_ARTIFACT_SHA256: ${{ env.ARTIFACT_SHA256 }}
         shell: bash
         run: |
           set -euo pipefail
-
-          if [ -z "${RENDER_DEPLOY_HOOK:-}" ]; then
-            echo "❌ RENDER_DEPLOY_HOOK secret is missing."
+          mkdir -p release-image-manifest
+          gh run download "$CI_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "assistant-service-release-$VERSION-manifest" \
+            --dir release-image-manifest
+          MANIFEST="release-image-manifest/release-image-manifest.json"
+          if [ ! -s "$MANIFEST" ]; then
+            echo "::error::Immutable image manifest is missing from the successful Docker release run."
             exit 1
           fi
+          TAG=$(jq -r '.release_tag // empty' "$MANIFEST")
+          COMMIT=$(jq -r '.release_commit // empty' "$MANIFEST")
+          MODEL=$(jq -r '.model_id // empty' "$MANIFEST")
+          ARTIFACT_SHA=$(jq -r '.artifact_sha256 // empty' "$MANIFEST")
+          IMAGE_DIGEST_URL=$(jq -r '.image_digest_url // empty' "$MANIFEST")
+          if [ "$TAG" != "$VERSION" ] ||
+             [ "$COMMIT" != "$EXPECTED_COMMIT" ] ||
+             [ "$MODEL" != "$EXPECTED_MODEL_ID" ] ||
+             [ "$ARTIFACT_SHA" != "$EXPECTED_ARTIFACT_SHA256" ] ||
+             [[ ! "$IMAGE_DIGEST_URL" =~ @sha256:[a-f0-9]{64}$ ]]; then
+            echo "::error::Release image manifest does not match the exact Git tag/model artifact."
+            cat "$MANIFEST"
+            exit 1
+          fi
+          echo "IMAGE_DIGEST_URL=$IMAGE_DIGEST_URL" >> "$GITHUB_ENV"
+          echo "Exact immutable image digest verified: $IMAGE_DIGEST_URL"
 
-          echo "🚀 Triggering Assistant Service deployment..."
+      - name: 🚀 Trigger Exact Versioned Image Deployment
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
+          IMAGE_DIGEST_URL: ${{ env.IMAGE_DIGEST_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in RENDER_API_KEY RENDER_SERVICE_ID IMAGE_DIGEST_URL; do
+            if [ -z "${!key:-}" ]; then
+              echo "::error::$key secret or release value is missing."
+              exit 1
+            fi
+          done
 
-          HTTP_STATUS=$(curl \
-            --silent \
-            --show-error \
+          IMAGE_URL="$IMAGE_DIGEST_URL"
+          REQUEST_BODY=$(jq -n --arg imageUrl "$IMAGE_URL" '{imageUrl:$imageUrl,clearCache:"do_not_clear"}')
+          HTTP_STATUS=$(curl --silent --show-error \
             --output /tmp/render_response.json \
             --write-out "%{http_code}" \
             --request POST \
+            --header "Authorization: Bearer $RENDER_API_KEY" \
+            --header "Accept: application/json" \
+            --header "Content-Type: application/json" \
+            --data "$REQUEST_BODY" \
             --max-time 30 \
-            "$RENDER_DEPLOY_HOOK")
+            "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys")
 
-          echo "Render HTTP status: $HTTP_STATUS"
-          cat /tmp/render_response.json || true
-
-          if [ "$HTTP_STATUS" != "200" ]; then
-            echo "❌ Render did not return a trackable deployment ID (HTTP $HTTP_STATUS)."
-            echo "A 202 response means another deployment is already in progress or queued."
-            echo "CD will stop safely rather than guessing which deployment to monitor."
+          echo "Render API HTTP status: $HTTP_STATUS"
+          if [ "$HTTP_STATUS" != "201" ] && [ "$HTTP_STATUS" != "202" ]; then
+            echo "❌ Render did not accept the exact versioned image deployment."
+            cat /tmp/render_response.json || true
             exit 1
           fi
 
-          DEPLOY_ID=$(jq -r '.deploy.id // empty' /tmp/render_response.json)
+          DEPLOY_ID=$(jq -r '.id // empty' /tmp/render_response.json)
           if [ -z "$DEPLOY_ID" ]; then
-            echo "❌ Render accepted the request but did not return deploy.id."
+            echo "❌ Render response did not contain a deployment ID."
+            cat /tmp/render_response.json
             exit 1
           fi
 
           echo "RENDER_DEPLOY_ID=$DEPLOY_ID" >> "$GITHUB_ENV"
-          echo "✅ Render deployment accepted. Deploy ID: $DEPLOY_ID"
+          echo "RENDER_IMAGE_URL=$IMAGE_URL" >> "$GITHUB_ENV"
+          echo "✅ Exact release image deployment accepted: $IMAGE_URL"
+          echo "Render deployment ID: $DEPLOY_ID"
 
       # --------------------------------------------------------
       # STEP 5: WAIT FOR THE EXACT RENDER DEPLOYMENT TO GO LIVE
@@ -595,6 +619,12 @@ jobs:
           EXPECTED_COMMIT="$COMMIT"
           LIVE_COMMIT=""
           LIVE_VERSION=""
+          LIVE_MODEL_ID=""
+          LIVE_MODEL_SHA=""
+          LIVE_MODEL_PR_URL=""
+          LIVE_MODEL_MERGE_COMMIT=""
+          MODEL_LOADED="false"
+          EXPECTED_MODEL_ID="$MODEL_ID"
 
           echo "Checking application exactly once: $HEALTH_URL"
           echo "Expected deployed commit: $EXPECTED_COMMIT"
@@ -608,15 +638,25 @@ jobs:
             cat /tmp/assistant-health.json
             LIVE_COMMIT=$(jq -r '.build.commit // empty' /tmp/assistant-health.json 2>/dev/null || true)
             LIVE_VERSION=$(jq -r '.build.version // empty' /tmp/assistant-health.json 2>/dev/null || true)
+            LIVE_MODEL_ID=$(jq -r '.build.model_id // empty' /tmp/assistant-health.json 2>/dev/null || true)
+            LIVE_MODEL_SHA=$(jq -r '.build.artifact_sha256 // empty' /tmp/assistant-health.json 2>/dev/null || true)
+            LIVE_MODEL_PR_URL=$(jq -r '.build.model_promotion_pr_url // empty' /tmp/assistant-health.json 2>/dev/null || true)
+            LIVE_MODEL_MERGE_COMMIT=$(jq -r '.build.model_promotion_merge_commit // empty' /tmp/assistant-health.json 2>/dev/null || true)
+            MODEL_LOADED=$(jq -r '.build.model_loaded // false' /tmp/assistant-health.json 2>/dev/null || true)
           fi
 
           {
             echo "HEALTH_HTTP_CODE=$HTTP_CODE"
             echo "LIVE_COMMIT=${LIVE_COMMIT:-unknown}"
             echo "LIVE_VERSION=${LIVE_VERSION:-unknown}"
+            echo "LIVE_MODEL_ID=${LIVE_MODEL_ID:-unknown}"
+            echo "LIVE_MODEL_SHA=${LIVE_MODEL_SHA:-unknown}"
+            echo "LIVE_MODEL_PR_URL=${LIVE_MODEL_PR_URL:-unavailable}"
+            echo "LIVE_MODEL_MERGE_COMMIT=${LIVE_MODEL_MERGE_COMMIT:-unavailable}"
+            echo "MODEL_LOADED=${MODEL_LOADED:-false}"
           } >> "$GITHUB_ENV"
 
-          if [ "$HTTP_CODE" = "200" ] && [ "$LIVE_COMMIT" = "$EXPECTED_COMMIT" ]; then
+          if [ "$HTTP_CODE" = "200" ] && [ "$LIVE_COMMIT" = "$EXPECTED_COMMIT" ] && [ "$LIVE_MODEL_ID" = "$EXPECTED_MODEL_ID" ] && [ "$LIVE_MODEL_SHA" = "$ARTIFACT_SHA256" ] && [ "$MODEL_LOADED" = "true" ]; then
             echo "DEPLOY_STATUS=SUCCESS" >> "$GITHUB_ENV"
             echo "🟢 Service is UP and serving the expected commit."
             exit 0
@@ -626,15 +666,37 @@ jobs:
           if [ "$HTTP_CODE" != "200" ]; then
             echo "🔴 The single health check returned HTTP $HTTP_CODE."
           else
-            echo "🔴 Live commit mismatch: live=${LIVE_COMMIT:-metadata-missing}, expected=$EXPECTED_COMMIT"
+            echo "🔴 Live verification mismatch: commit=${LIVE_COMMIT:-missing}/$EXPECTED_COMMIT model=${LIVE_MODEL_ID:-missing}/$EXPECTED_MODEL_ID sha=${LIVE_MODEL_SHA:-missing}/$ARTIFACT_SHA256 loaded=${MODEL_LOADED:-false}"
           fi
           exit 1
 
       # --------------------------------------------------------
       # STEP 8: DEPLOYMENT SUCCESS EMAIL
       # --------------------------------------------------------
+      - name: 🛡️ Prevent duplicate deployment emails
+        id: email_guard
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN_ID: ${{ env.CI_RUN_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARTIFACT_NAME="assistant-service-deploy-email-sent-$CI_RUN_ID"
+          EXISTING=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+            --jq "[.artifacts[] | select(.name == \"$ARTIFACT_NAME\" and .expired == false)] | length")
+          if [ "$EXISTING" -gt 0 ]; then
+            echo "send_email=false" >> "$GITHUB_OUTPUT"
+            echo "Deployment report for CI run $CI_RUN_ID was already sent; duplicate suppressed."
+          else
+            echo "send_email=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: 📧 Deployment Success Email
-        if: success()
+        id: success_email
+        if: success() && steps.email_guard.outputs.send_email == 'true'
+        continue-on-error: true
         uses: dawidd6/action-send-mail@v3
         with:
           server_address: smtp.gmail.com
@@ -655,6 +717,14 @@ jobs:
             Live Version: ${{ env.LIVE_VERSION }}
             Expected Commit: ${{ env.COMMIT }}
             Live Commit: ${{ env.LIVE_COMMIT }}
+            Immutable Image Digest: ${{ env.RENDER_IMAGE_URL }}
+            Expected Model ID: ${{ env.MODEL_ID }}
+            Live Model ID: ${{ env.LIVE_MODEL_ID }}
+            Expected Artifact SHA-256: ${{ env.ARTIFACT_SHA256 }}
+            Live Artifact SHA-256: ${{ env.LIVE_MODEL_SHA }}
+            Model Promotion PR: ${{ env.LIVE_MODEL_PR_URL }}
+            Model Promotion Merge Commit: ${{ env.LIVE_MODEL_MERGE_COMMIT }}
+            Model Loaded: ${{ env.MODEL_LOADED }}
             Branch: ${{ env.BRANCH }}
             Trigger: ${{ env.DEPLOY_TRIGGER }}
             Triggered By: ${{ github.actor }}
@@ -684,7 +754,9 @@ jobs:
       # STEP 10: DEPLOYMENT FAILURE EMAIL
       # --------------------------------------------------------
       - name: 📧 Deployment Failure Email
-        if: failure()
+        id: failure_email
+        if: failure() && steps.email_guard.outputs.send_email == 'true'
+        continue-on-error: true
         uses: dawidd6/action-send-mail@v3
         with:
           server_address: smtp.gmail.com
@@ -714,6 +786,20 @@ jobs:
 
       # STEP 11: FINAL DEPLOYMENT FAILURE LOG
       # --------------------------------------------------------
+      - name: 🧾 Record deployment email sent
+        if: always() && steps.email_guard.outputs.send_email == 'true' && (steps.success_email.outcome == 'success' || steps.failure_email.outcome == 'success')
+        run: |
+          printf 'Deployment report sent for CI run %s\\n' "${{ env.CI_RUN_ID }}" > deployment-email-sent.txt
+
+      - name: 📦 Archive deployment email idempotency marker
+        if: always() && steps.email_guard.outputs.send_email == 'true' && (steps.success_email.outcome == 'success' || steps.failure_email.outcome == 'success')
+        uses: actions/upload-artifact@v4
+        with:
+          name: assistant-service-deploy-email-sent-${{ env.CI_RUN_ID }}
+          path: deployment-email-sent.txt
+          if-no-files-found: error
+          retention-days: 90
+
       - name: ❌ Deployment Failed
         if: failure()
         run: |

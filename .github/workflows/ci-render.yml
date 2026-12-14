@@ -77,10 +77,16 @@ jobs:
       # --------------------------------------------------------
       - name: 📦 Checkout Repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       # --------------------------------------------------------
       # STEP 2: SETUP PYTHON
       # --------------------------------------------------------
+      - name: 🧾 Validate all GitHub Actions workflow YAML files
+        run: |
+          ruby -e 'require "yaml"; Dir.glob(".github/workflows/*.yml").each { |file| YAML.load_file(file, aliases: true); puts "Validated #{file}" }'
+
       - name: 🐍 Setup Python
         uses: actions/setup-python@v5
         with:
@@ -168,6 +174,31 @@ jobs:
       # --------------------------------------------------------
       # CI validation notification: dependencies, required files,
       # Python syntax, and automated unit tests.
+      - name: 🔒 Validate immutable release tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG_CREATED: ${{ github.event.created }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$TAG_CREATED" != "true" ]; then
+            echo "::error::Release tags are immutable. This tag was updated, not newly created."
+            exit 1
+          fi
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid semantic version release tag: $RELEASE_TAG"
+            exit 1
+          fi
+          git fetch --force origin main
+          TAG_SHA=$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")
+          MAIN_SHA=$(git rev-parse refs/remotes/origin/main)
+          git merge-base --is-ancestor "$TAG_SHA" "$MAIN_SHA" || {
+            echo "::error::Assistant-Service release tag must point to a commit already merged into main."
+            exit 1
+          }
+          echo "Immutable Assistant-Service release tag $RELEASE_TAG points to main history at $TAG_SHA."
+
       - name: 📧 CI Validation Success Email
         if: success()
         uses: dawidd6/action-send-mail@v3
@@ -237,21 +268,267 @@ jobs:
           echo "======================================"
 
   # ============================================================
+  # JOB 2: MODEL ARTIFACT AND MANIFEST VALIDATION
+  # ============================================================
+  model-artifact-validation:
+    name: 🧾 Model Artifact Validation
+    runs-on: ubuntu-latest
+    needs:
+      - ci
+    steps:
+      - name: 📥 Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 🔐 Verify trusted training run and exact candidate artifact
+        env:
+          GH_TOKEN: ${{ secrets.ASSISTANT_ML_PIPELINE_TOKEN }}
+          LOCAL_GITHUB_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_REF: ${{ github.head_ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          MANIFEST="models/model_manifest.json"
+          if [ ! -s "$MANIFEST" ]; then
+            if [[ "$EVENT_NAME" == "pull_request" && "$PR_HEAD_REF" == ml-model/model-* ]]; then
+              echo "::error::A model-only promotion PR must include its training manifest."
+              exit 1
+            fi
+            echo "Legacy artifact detected; no dynamic pipeline attestation is required."
+            exit 0
+          fi
+
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::ASSISTANT_ML_PIPELINE_TOKEN is required to verify private training-run provenance."
+            exit 1
+          fi
+
+          MODEL_ID=$(jq -er '.model_id' "$MANIFEST")
+          RUN_ID=$(jq -er '.training_run_id | tostring' "$MANIFEST")
+          TRAINING_COMMIT=$(jq -er '.training_commit' "$MANIFEST")
+          TRAINING_REPOSITORY=$(jq -er '.training_repository' "$MANIFEST")
+          EXPECTED_SHA=$(jq -er '.artifact.sha256' "$MANIFEST")
+
+          if [ "$TRAINING_REPOSITORY" != "9394113857/assistant-ml-pipeline" ] ||
+             [[ ! "$MODEL_ID" =~ ^model-[0-9]{4,}$ ]] ||
+             [[ ! "$RUN_ID" =~ ^[0-9]+$ ]] ||
+             [[ ! "$TRAINING_COMMIT" =~ ^[a-f0-9]{40}$ ]] ||
+             [[ ! "$EXPECTED_SHA" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "::error::Model manifest provenance fields are invalid or untrusted."
+            exit 1
+          fi
+
+          MODEL_FILES_CHANGED=false
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            PR_FILES=$(curl --fail --silent --show-error \
+              -H "Authorization: Bearer $LOCAL_GITHUB_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" \
+              | jq -r '.[].filename')
+            MODEL_FILES_CHANGED=false
+            if printf '%s\\n' "$PR_FILES" | grep -Fxq "models/assistant_intent_model.pkl" ||
+               printf '%s\\n' "$PR_FILES" | grep -Fxq "models/model_manifest.json"; then
+              MODEL_FILES_CHANGED=true
+            fi
+
+            if [ "$MODEL_FILES_CHANGED" = "true" ]; then
+              EXPECTED_BRANCH="ml-model/$MODEL_ID"
+              if [ "$PR_HEAD_REF" != "$EXPECTED_BRANCH" ]; then
+                echo "::error::Model artifact or manifest changes are allowed only on branch $EXPECTED_BRANCH."
+                exit 1
+              fi
+              ACTUAL_MODEL_FILES=$(printf '%s\\n' "$PR_FILES" | sed '/^$/d' | sort)
+              EXPECTED_MODEL_FILES=$(printf '%s\\n' "models/assistant_intent_model.pkl" "models/model_manifest.json" | sort)
+              if [ "$ACTUAL_MODEL_FILES" != "$EXPECTED_MODEL_FILES" ]; then
+                echo "::error::Model promotion PRs may change exactly the model artifact and manifest, with no additional files."
+                printf '%s\\n' "$ACTUAL_MODEL_FILES"
+                exit 1
+              fi
+
+              git fetch origin main --depth=1
+              MAIN_MANIFEST="$RUNNER_TEMP/main-model-manifest.json"
+              MAIN_MODEL_ID="ml_five_intent_v1"
+              if git show origin/main:models/model_manifest.json > "$MAIN_MANIFEST" 2>/dev/null; then
+                MAIN_MODEL_ID=$(jq -er '.model_id' "$MAIN_MANIFEST")
+                if [[ ! "$MAIN_MODEL_ID" =~ ^model-[0-9]{4,}$ ]]; then
+                  echo "::error::Current main model identity is invalid; refusing model promotion."
+                  exit 1
+                fi
+              fi
+              MAIN_MODEL_NUMBER=0
+              if [[ "$MAIN_MODEL_ID" =~ ^model-([0-9]{4,})$ ]]; then
+                MAIN_MODEL_NUMBER=$((10#${BASH_REMATCH[1]}))
+              fi
+              NEXT_MODEL_NUMBER=$((MAIN_MODEL_NUMBER + 1))
+              EXPECTED_MODEL_ID=$(printf 'model-%04d' "$NEXT_MODEL_NUMBER")
+              if [ "$MODEL_ID" != "$EXPECTED_MODEL_ID" ]; then
+                echo "::error::Model promotion identity must be the next sequence value $EXPECTED_MODEL_ID; found $MODEL_ID."
+                exit 1
+              fi
+            elif [[ "$PR_HEAD_REF" == ml-model/* ]]; then
+              echo "::error::A model promotion branch must change the model artifact and manifest."
+              exit 1
+            fi
+          fi
+
+          PIPELINE_REPO="9394113857/assistant-ml-pipeline"
+          PIPELINE_WORKFLOW_ID=$(gh api "repos/$PIPELINE_REPO/actions/workflows/retrain.yml" --jq '.id')
+          RUN_JSON=$(gh api "repos/$PIPELINE_REPO/actions/runs/$RUN_ID")
+          RUN_WORKFLOW_ID=$(printf '%s' "$RUN_JSON" | jq -r '.workflow_id')
+          RUN_HEAD_BRANCH=$(printf '%s' "$RUN_JSON" | jq -r '.head_branch')
+          RUN_HEAD_SHA=$(printf '%s' "$RUN_JSON" | jq -r '.head_sha')
+          RUN_STATUS=$(printf '%s' "$RUN_JSON" | jq -r '.status')
+          RUN_CONCLUSION=$(printf '%s' "$RUN_JSON" | jq -r '.conclusion')
+          RUN_EVENT=$(printf '%s' "$RUN_JSON" | jq -r '.event')
+
+          if [ "$RUN_WORKFLOW_ID" != "$PIPELINE_WORKFLOW_ID" ] ||
+             [ "$RUN_HEAD_BRANCH" != "main" ] ||
+             [ "$RUN_HEAD_SHA" != "$TRAINING_COMMIT" ] ||
+             [ "$RUN_STATUS" != "completed" ] ||
+             [ "$RUN_CONCLUSION" != "success" ] ||
+             [[ ! "$RUN_EVENT" =~ ^(workflow_dispatch|schedule|workflow_run)$ ]]; then
+            echo "::error::Manifest does not reference a successful trusted retrain.yml run on main."
+            echo "workflow=$RUN_WORKFLOW_ID/$PIPELINE_WORKFLOW_ID branch=$RUN_HEAD_BRANCH commit=$RUN_HEAD_SHA status=$RUN_STATUS conclusion=$RUN_CONCLUSION event=$RUN_EVENT"
+            exit 1
+          fi
+
+          PR_SHA=$(sha256sum models/assistant_intent_model.pkl | awk '{print $1}')
+          if [ "$PR_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Assistant-Service model artifact does not match its manifest SHA-256."
+            exit 1
+          fi
+
+          if [ "$MODEL_FILES_CHANGED" = "true" ]; then
+            CANDIDATE_DIR="$RUNNER_TEMP/trusted-model-candidate"
+            mkdir -p "$CANDIDATE_DIR"
+            gh run download "$RUN_ID" --repo "$PIPELINE_REPO" \
+              --name "assistant-model-candidate-$MODEL_ID-$RUN_ID" \
+              --dir "$CANDIDATE_DIR"
+
+            CANDIDATE_MODEL=$(find "$CANDIDATE_DIR" -type f -name "assistant_intent_model.pkl" -print -quit)
+            CANDIDATE_MANIFEST=$(find "$CANDIDATE_DIR" -type f -name "model_manifest.json" -print -quit)
+            if [ -z "$CANDIDATE_MODEL" ] || [ -z "$CANDIDATE_MANIFEST" ]; then
+              echo "::error::Trusted pipeline run artifact is missing the model or manifest."
+              exit 1
+            fi
+
+            PIPELINE_SHA=$(sha256sum "$CANDIDATE_MODEL" | awk '{print $1}')
+            if [ "$PIPELINE_SHA" != "$EXPECTED_SHA" ] ||
+               ! cmp -s "$CANDIDATE_MANIFEST" "$MANIFEST"; then
+              echo "::error::Model PR artifact is not byte-for-byte identical to the successful trusted pipeline run."
+              exit 1
+            fi
+          else
+            echo "Existing merged model artifact matches its manifest; verified pipeline run metadata remains the provenance record."
+          fi
+
+          echo "Trusted model provenance verified: $MODEL_ID from pipeline run $RUN_ID ($TRAINING_COMMIT)."
+
+      - name: 🐍 Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 📦 Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: 🧪 Validate Model Artifact and Manifest
+        run: |
+          python - <<'PY'
+          from app.services.ml_model_loader import load_model, model_version, get_model_classes
+          model = load_model()
+          if model is None:
+              raise SystemExit("The committed production model artifact failed validation.")
+          classes = get_model_classes(model)
+          if not classes:
+              raise SystemExit("The model artifact has no supported classes.")
+          print(f"Validated model identity: {model_version}")
+          print(f"Validated model classes: {classes}")
+          PY
+
+  auto-merge-model-pr:
+    name: 🤖 Auto-Merge Verified Model-Only PR
+    runs-on: ubuntu-latest
+    needs:
+      - ci
+      - postgres-integration
+      - model-artifact-validation
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.base.ref == 'main'
+      && github.event.pull_request.draft == false
+      && startsWith(github.head_ref, 'ml-model/')
+      && needs.ci.result == 'success'
+      && needs.model-artifact-validation.result == 'success'
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: 🔐 Verify exact model-only change set and request auto-merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_HEAD_BRANCH: ${{ github.head_ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$PR_HEAD_BRANCH" != ml-model/model-* ]] ||
+             [[ "$PR_TITLE" != "🧠 Promote Assistant ML model "* ]]; then
+            echo "::notice::PR does not match the trusted model-promotion identity; auto-merge not requested."
+            exit 0
+          fi
+
+          mapfile -t changed_files < <(
+            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[].filename'
+          )
+          expected_files=("models/assistant_intent_model.pkl" "models/model_manifest.json")
+          if [ "${#changed_files[@]}" -ne 2 ]; then
+            echo "::notice::PR changes ${#changed_files[@]} files; exact two-file model allowlist required."
+            exit 0
+          fi
+          for expected in "${expected_files[@]}"; do
+            if ! printf '%s\n' "${changed_files[@]}" | grep -Fxq "$expected"; then
+              echo "::notice::Missing allowed model file $expected; auto-merge not requested."
+              exit 0
+            fi
+          done
+          for changed in "${changed_files[@]}"; do
+            if [[ "$changed" != "models/assistant_intent_model.pkl" &&
+                  "$changed" != "models/model_manifest.json" ]]; then
+              echo "::notice::Disallowed file $changed; auto-merge not requested."
+              exit 0
+            fi
+          done
+
+          gh pr merge "$PR_NUMBER" --auto --squash --match-head-commit "$PR_HEAD_SHA"
+          echo "✅ Auto-merge requested for verified model-only PR #$PR_NUMBER."
+
+  # ============================================================
   # JOB 2: DOCKER BUILD AND PUSH
   # ============================================================
   docker-release:
-    name: 🐳 Docker Build and Push
+    name: 🐳 Docker Release
     runs-on: ubuntu-latest
 
-    # Docker must wait for CI to finish successfully.
+    # Docker must wait for all required application, database and model checks.
     needs:
       - ci
+      - postgres-integration
+      - model-artifact-validation
 
     # Only version tags trigger a Docker release.
     # Branch pushes, pull requests, and manual branch runs skip it.
     if: >-
       startsWith(github.ref, 'refs/tags/v')
       && needs.ci.result == 'success'
+      && needs.model-artifact-validation.result == 'success'
 
     env:
       # Docker Hub repository name.
@@ -291,6 +568,7 @@ jobs:
         shell: bash
         env:
           IMAGE_TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           export BUILD_TIME_UTC=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
@@ -298,6 +576,54 @@ jobs:
           python - <<'PY'
           import json
           import os
+          import subprocess
+          from pathlib import Path
+
+          manifest_path = Path("models/model_manifest.json")
+          manifest = {}
+          if manifest_path.is_file():
+              manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+              model_id = manifest["model_id"]
+              model_classes = manifest["classes"]
+              artifact_sha256 = manifest["artifact"]["sha256"]
+              model_metrics = manifest.get("metrics", {})
+              training_run_id = manifest.get("training_run_id", "unknown")
+              training_commit = manifest.get("training_commit", "unknown")
+          else:
+              model_id = "ml_five_intent_v1"
+              model_classes = [
+                  "add_to_cart", "view_cart", "show_orders",
+                  "track_order", "cancel_order",
+              ]
+              artifact_sha256 = "legacy-unavailable"
+              model_metrics = {}
+              training_run_id = "legacy-unavailable"
+              training_commit = "legacy-unavailable"
+
+          promotion = {}
+          if manifest:
+              result = subprocess.run(
+                  ["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/pulls?state=closed&per_page=100"],
+                  check=True, capture_output=True, text=True,
+              )
+              pull_requests = json.loads(result.stdout)
+              expected_branch = f"ml-model/{model_id}"
+              matches = [
+                  pr for pr in pull_requests
+                  if pr.get("merged_at")
+                  and pr.get("head", {}).get("ref", "") == expected_branch
+              ]
+              matches.sort(key=lambda pr: pr.get("merged_at", ""), reverse=True)
+              if len(matches) != 1:
+                  raise SystemExit(
+                      f"Expected exactly one merged model promotion PR for {model_id}; found {len(matches)}."
+                  )
+              selected = matches[0]
+              promotion = {
+                  "model_promotion_pr_number": selected.get("number"),
+                  "model_promotion_pr_url": selected.get("html_url"),
+                  "model_promotion_merge_commit": selected.get("merge_commit_sha"),
+              }
 
           info = {
               "version": os.environ["IMAGE_TAG"],
@@ -305,6 +631,16 @@ jobs:
               "branch": "main",
               "build_time_utc": os.environ["BUILD_TIME_UTC"],
               "build_time_ist": os.environ["BUILD_TIME_IST"],
+              "model_id": model_id,
+              "model_class_count": len(model_classes),
+              "model_classes": model_classes,
+              "model_metrics": model_metrics,
+              "artifact_sha256": artifact_sha256,
+              "training_run_id": training_run_id,
+              "training_commit": training_commit,
+              "model_promotion_pr_number": promotion.get("model_promotion_pr_number", "unavailable"),
+              "model_promotion_pr_url": promotion.get("model_promotion_pr_url", "unavailable"),
+              "model_promotion_merge_commit": promotion.get("model_promotion_merge_commit", "unavailable"),
           }
           with open("build_info.json", "w", encoding="utf-8") as output:
               json.dump(info, output, indent=2)
@@ -315,57 +651,85 @@ jobs:
       # --------------------------------------------------------
       # STEP 3: BUILD THE VERSIONED DOCKER IMAGE
       # --------------------------------------------------------
-      # Build the immutable version tag; publish latest only after
-      # the exact version tag has been pushed successfully.
-      - name: 🏗️ Build Docker Image
-        run: |
-          docker build -t "$DOCKER_IMAGE:$IMAGE_TAG" .
-          echo "✅ Docker image built successfully"
-
-      # --------------------------------------------------------
-      # STEP 4: VERIFY THE BUILT IMAGE
-      # --------------------------------------------------------
-      - name: 🔍 Verify Docker Image
-        run: |
-          docker image inspect "$DOCKER_IMAGE:$IMAGE_TAG"
-          echo "✅ Docker image verified: $DOCKER_IMAGE:$IMAGE_TAG"
-
-      # --------------------------------------------------------
-      # STEP 5: LOGIN TO DOCKER HUB
-      # --------------------------------------------------------
+      # Build and publish one immutable version tag. The deployment uses
+      # the resolved image digest, never a mutable latest tag.
       - name: 🔐 Docker Hub Login
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      # --------------------------------------------------------
-      # STEP 6: PUSH THE EXACT VERSION TAG
-      # --------------------------------------------------------
-      # Example: Git tag v1.0.5 publishes both:
-      # assistant-service:v1.0.5 (immutable release reference)
-      # assistant-service:latest (Render deployment reference)
-      - name: 📤 Push Version Image
+      - name: 🔒 Verify version image tag is immutable
+        shell: bash
         run: |
+          set -euo pipefail
+          if docker manifest inspect "$DOCKER_IMAGE:$IMAGE_TAG" >/dev/null 2>&1; then
+            docker pull "$DOCKER_IMAGE:$IMAGE_TAG"
+            EXISTING_REVISION=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$DOCKER_IMAGE:$IMAGE_TAG")
+            if [ "$EXISTING_REVISION" != "$GITHUB_SHA" ]; then
+              echo "::error::Docker release tag already exists with a different or missing source commit label. Refusing to overwrite."
+              exit 1
+            fi
+            echo "Existing version image belongs to this exact commit; safe idempotent reuse."
+            echo "IMAGE_ALREADY_PUBLISHED=true" >> "$GITHUB_ENV"
+          else
+            echo "IMAGE_ALREADY_PUBLISHED=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: 🏗️ Build and publish immutable version image
+        if: env.IMAGE_ALREADY_PUBLISHED != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$IMAGE_TAG" \
+            -t "$DOCKER_IMAGE:$IMAGE_TAG" .
           docker push "$DOCKER_IMAGE:$IMAGE_TAG"
-          echo "✅ Published version: $DOCKER_IMAGE:$IMAGE_TAG"
+          echo "Published immutable image $DOCKER_IMAGE:$IMAGE_TAG"
 
-      # --------------------------------------------------------
-      # STEP 7: UPDATE THE MOVING LATEST TAG
-      # --------------------------------------------------------
-      # Render's image-backed deploy hook redeploys the image
-      # reference configured in the Render service. Keep that
-      # reference set to assistant-service:latest.
-      # Publish latest only after the versioned image push succeeds.
-      - name: 🏷️ Tag And Push Latest Image
+      - name: 🔎 Capture exact image digest and release provenance
+        id: image
+        shell: bash
         run: |
-          docker tag "$DOCKER_IMAGE:$IMAGE_TAG" "$DOCKER_IMAGE:latest"
-          docker push "$DOCKER_IMAGE:latest"
-          echo "✅ Updated deployment image: $DOCKER_IMAGE:latest"
+          set -euo pipefail
+          docker pull "$DOCKER_IMAGE:$IMAGE_TAG"
+          IMAGE_DIGEST_URL=$(docker image inspect --format '{{ index .RepoDigests 0 }}' "$DOCKER_IMAGE:$IMAGE_TAG")
+          if [[ ! "$IMAGE_DIGEST_URL" =~ @sha256:[a-f0-9]{64}$ ]]; then
+            echo "::error::Docker Hub did not return a valid immutable image digest."
+            exit 1
+          fi
+          IMAGE_REVISION=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$DOCKER_IMAGE:$IMAGE_TAG")
+          if [ "$IMAGE_REVISION" != "$GITHUB_SHA" ]; then
+            echo "::error::Published image revision does not match the tagged Git commit."
+            exit 1
+          fi
+          export IMAGE_DIGEST_URL
+          echo "IMAGE_DIGEST_URL=$IMAGE_DIGEST_URL" >> "$GITHUB_ENV"
+          echo "image_digest_url=$IMAGE_DIGEST_URL" >> "$GITHUB_OUTPUT"
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          build = json.loads(Path("build_info.json").read_text(encoding="utf-8"))
+          build["image_ref"] = os.environ["DOCKER_IMAGE"]
+          build["image_digest_url"] = os.environ["IMAGE_DIGEST_URL"]
+          build["release_tag"] = os.environ["IMAGE_TAG"]
+          build["release_commit"] = os.environ["GITHUB_SHA"]
+          Path("release-image-manifest.json").write_text(
+              json.dumps(build, indent=2) + "\n", encoding="utf-8"
+          )
+          print(json.dumps(build, indent=2))
+          PY
 
-      # --------------------------------------------------------
-      # STEP 9: FINAL DOCKER RELEASE SUCCESS LOG
-      # --------------------------------------------------------
+      - name: 📦 Archive immutable release image manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: assistant-service-release-${{ env.IMAGE_TAG }}-manifest
+          path: release-image-manifest.json
+          if-no-files-found: error
+          retention-days: 90
+
       - name: 🎉 Docker Release Completed
         if: success()
         run: |
@@ -374,11 +738,11 @@ jobs:
           echo "======================================"
           echo "Version: $IMAGE_TAG"
           echo "Published Version Image: $DOCKER_IMAGE:$IMAGE_TAG"
-          echo "Published Deployment Image: $DOCKER_IMAGE:latest"
+          echo "Immutable Image Digest: $IMAGE_DIGEST_URL"
           echo "Build metadata: build_info.json included in image"
           echo "Docker Build: SUCCESS"
           echo "Version Push: SUCCESS"
-          echo "Latest Push: SUCCESS"
+          echo "Immutable Digest Manifest: SUCCESS"
           echo "Release Status: SUCCESS"
           echo "======================================"
 

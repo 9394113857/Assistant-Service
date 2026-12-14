@@ -456,28 +456,28 @@ jobs:
 
           promotion = {}
           if manifest:
-              try:
-                  result = subprocess.run(
-                      ["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/pulls?state=closed&per_page=100"],
-                      check=True, capture_output=True, text=True,
+              result = subprocess.run(
+                  ["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/pulls?state=closed&per_page=100"],
+                  check=True, capture_output=True, text=True,
+              )
+              pull_requests = json.loads(result.stdout)
+              prefix = f"ml-model/{model_id}-"
+              matches = [
+                  pr for pr in pull_requests
+                  if pr.get("merged_at")
+                  and pr.get("head", {}).get("ref", "").startswith(prefix)
+              ]
+              matches.sort(key=lambda pr: pr.get("merged_at", ""), reverse=True)
+              if len(matches) != 1:
+                  raise SystemExit(
+                      f"Expected exactly one merged model promotion PR for {model_id}; found {len(matches)}."
                   )
-                  pull_requests = json.loads(result.stdout)
-                  prefix = f"ml-model/{model_id}-"
-                  matches = [
-                      pr for pr in pull_requests
-                      if pr.get("merged_at")
-                      and pr.get("head", {}).get("ref", "").startswith(prefix)
-                  ]
-                  matches.sort(key=lambda pr: pr.get("merged_at", ""), reverse=True)
-                  if matches:
-                      selected = matches[0]
-                      promotion = {
-                          "model_promotion_pr_number": selected.get("number"),
-                          "model_promotion_pr_url": selected.get("html_url"),
-                          "model_promotion_merge_commit": selected.get("merge_commit_sha"),
-                      }
-              except Exception as exc:
-                  print(f"Model PR provenance lookup unavailable: {type(exc).__name__}: {exc}")
+              selected = matches[0]
+              promotion = {
+                  "model_promotion_pr_number": selected.get("number"),
+                  "model_promotion_pr_url": selected.get("html_url"),
+                  "model_promotion_merge_commit": selected.get("merge_commit_sha"),
+              }
 
           info = {
               "version": os.environ["IMAGE_TAG"],

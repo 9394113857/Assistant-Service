@@ -316,7 +316,6 @@ jobs:
       && startsWith(github.head_ref, 'ml-model/')
       && needs.ci.result == 'success'
       && needs.model-artifact-validation.result == 'success'
-      && needs.model-artifact-validation.result == 'success'
     permissions:
       contents: write
       pull-requests: write
@@ -369,7 +368,7 @@ jobs:
     name: 🐳 Docker Build and Push
     runs-on: ubuntu-latest
 
-    # Docker must wait for CI to finish successfully.
+    # Docker must wait for CI and model artifact validation to finish successfully.
     needs:
       - ci
       - model-artifact-validation
@@ -379,6 +378,7 @@ jobs:
     if: >-
       startsWith(github.ref, 'refs/tags/v')
       && needs.ci.result == 'success'
+      && needs.model-artifact-validation.result == 'success'
 
     env:
       # Docker Hub repository name.

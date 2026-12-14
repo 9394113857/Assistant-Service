@@ -588,6 +588,7 @@ jobs:
           LIVE_COMMIT=""
           LIVE_VERSION=""
           LIVE_MODEL_ID=""
+          LIVE_MODEL_SHA=""
           MODEL_LOADED="false"
           EXPECTED_MODEL_ID="$MODEL_ID"
 
@@ -604,6 +605,7 @@ jobs:
             LIVE_COMMIT=$(jq -r '.build.commit // empty' /tmp/assistant-health.json 2>/dev/null || true)
             LIVE_VERSION=$(jq -r '.build.version // empty' /tmp/assistant-health.json 2>/dev/null || true)
             LIVE_MODEL_ID=$(jq -r '.build.model_id // empty' /tmp/assistant-health.json 2>/dev/null || true)
+            LIVE_MODEL_SHA=$(jq -r '.build.artifact_sha256 // empty' /tmp/assistant-health.json 2>/dev/null || true)
             MODEL_LOADED=$(jq -r '.build.model_loaded // false' /tmp/assistant-health.json 2>/dev/null || true)
           fi
 
@@ -612,10 +614,11 @@ jobs:
             echo "LIVE_COMMIT=${LIVE_COMMIT:-unknown}"
             echo "LIVE_VERSION=${LIVE_VERSION:-unknown}"
             echo "LIVE_MODEL_ID=${LIVE_MODEL_ID:-unknown}"
+            echo "LIVE_MODEL_SHA=${LIVE_MODEL_SHA:-unknown}"
             echo "MODEL_LOADED=${MODEL_LOADED:-false}"
           } >> "$GITHUB_ENV"
 
-          if [ "$HTTP_CODE" = "200" ] && [ "$LIVE_COMMIT" = "$EXPECTED_COMMIT" ] && [ "$LIVE_MODEL_ID" = "$EXPECTED_MODEL_ID" ] && [ "$MODEL_LOADED" = "true" ]; then
+          if [ "$HTTP_CODE" = "200" ] && [ "$LIVE_COMMIT" = "$EXPECTED_COMMIT" ] && [ "$LIVE_MODEL_ID" = "$EXPECTED_MODEL_ID" ] && [ "$LIVE_MODEL_SHA" = "$ARTIFACT_SHA256" ] && [ "$MODEL_LOADED" = "true" ]; then
             echo "DEPLOY_STATUS=SUCCESS" >> "$GITHUB_ENV"
             echo "🟢 Service is UP and serving the expected commit."
             exit 0
@@ -625,7 +628,7 @@ jobs:
           if [ "$HTTP_CODE" != "200" ]; then
             echo "🔴 The single health check returned HTTP $HTTP_CODE."
           else
-            echo "🔴 Live verification mismatch: commit=${LIVE_COMMIT:-missing}/$EXPECTED_COMMIT model=${LIVE_MODEL_ID:-missing}/$EXPECTED_MODEL_ID loaded=${MODEL_LOADED:-false}"
+            echo "🔴 Live verification mismatch: commit=${LIVE_COMMIT:-missing}/$EXPECTED_COMMIT model=${LIVE_MODEL_ID:-missing}/$EXPECTED_MODEL_ID sha=${LIVE_MODEL_SHA:-missing}/$ARTIFACT_SHA256 loaded=${MODEL_LOADED:-false}"
           fi
           exit 1
 
@@ -656,6 +659,8 @@ jobs:
             Live Commit: ${{ env.LIVE_COMMIT }}
             Expected Model ID: ${{ env.MODEL_ID }}
             Live Model ID: ${{ env.LIVE_MODEL_ID }}
+            Expected Artifact SHA-256: ${{ env.ARTIFACT_SHA256 }}
+            Live Artifact SHA-256: ${{ env.LIVE_MODEL_SHA }}
             Model Loaded: ${{ env.MODEL_LOADED }}
             Branch: ${{ env.BRANCH }}
             Trigger: ${{ env.DEPLOY_TRIGGER }}

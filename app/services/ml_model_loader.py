@@ -44,6 +44,8 @@ def _validate_dynamic_manifest(candidate, manifest_path):
     manifest_classes = [str(value) for value in classes]
     if len(manifest_classes) != len(set(manifest_classes)):
         raise ValueError("Manifest contains duplicate classes.")
+    if int(manifest.get("trained_class_count", -1)) != len(manifest_classes):
+        raise ValueError("Manifest trained class count does not match its class list.")
     if not model_matches_supported_scope(candidate):
         raise ValueError("Artifact classes are outside the trusted intent registry.")
     artifact_classes = list(get_model_classes(candidate) or ())
@@ -64,6 +66,9 @@ def _validate_dynamic_manifest(candidate, manifest_path):
         raise ValueError("Model accuracy is below the promotion threshold.")
     if float(metrics.get("macro_f1", -1)) < 0.60:
         raise ValueError("Model macro F1 is below the promotion threshold.")
+    imbalance = float(metrics.get("class_imbalance_ratio", -1))
+    if not 1.0 <= imbalance <= 20.0:
+        raise ValueError("Model class balance ratio is outside the promotion threshold.")
     per_class = metrics.get("per_class")
     if not isinstance(per_class, dict):
         raise ValueError("Per-class evaluation metrics are missing.")

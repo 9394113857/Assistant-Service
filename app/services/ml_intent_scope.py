@@ -1,8 +1,8 @@
-"""Intent scopes for the assistant and its initial supervised-ML model.
+"""Trusted Assistant-Service intent catalogue and dynamic model checks.
 
-The runtime/review taxonomy is broader than the first ML model. Keep these
-allowlists separate so collecting labels for the full assistant never expands
-the classes accepted by the initial model artifact.
+The review catalogue is intentionally narrower than every legacy handler alias.
+A label must be present here and have an application handler before it can be
+included in a promoted ML artifact.
 """
 
 SUPPORTED_REVIEW_INTENTS = (
@@ -34,30 +34,41 @@ SUPPORTED_REVIEW_INTENTS = (
     "weather",
 )
 
-INITIAL_ML_INTENTS = (
+# Backwards-compatible name for older imports; this is no longer a fixed scope.
+INITIAL_ML_INTENTS = SUPPORTED_REVIEW_INTENTS
+
+LEGACY_ML_INTENTS = frozenset({
     "add_to_cart",
     "view_cart",
     "show_orders",
     "track_order",
     "cancel_order",
-)
+})
 
 
-def model_matches_initial_scope(candidate):
-    """Return True only when a loaded sklearn pipeline has exactly the five ML classes."""
+def get_model_classes(candidate):
+    """Read classes from either a sklearn estimator or a sklearn Pipeline."""
     classes = getattr(candidate, "classes_", None)
-
     if classes is None:
         named_steps = getattr(candidate, "named_steps", {})
         classifier = named_steps.get("classifier") if hasattr(named_steps, "get") else None
         classes = getattr(classifier, "classes_", None)
-
     if classes is None:
-        return False
-
+        return None
     try:
-        loaded_classes = {str(label) for label in classes}
+        return tuple(str(label) for label in classes)
     except TypeError:
-        return False
+        return None
 
-    return loaded_classes == set(INITIAL_ML_INTENTS)
+
+def model_matches_supported_scope(candidate):
+    """Accept two or more unique classes, all in the trusted review catalogue."""
+    classes = get_model_classes(candidate)
+    if not classes or len(classes) < 2 or len(classes) != len(set(classes)):
+        return False
+    return set(classes).issubset(set(SUPPORTED_REVIEW_INTENTS))
+
+
+def model_matches_initial_scope(candidate):
+    """Compatibility wrapper; now validates the dynamic trusted catalogue."""
+    return model_matches_supported_scope(candidate)

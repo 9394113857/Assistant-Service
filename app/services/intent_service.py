@@ -230,10 +230,10 @@ def _detect_rule_intent(message: str):
 
 
 def detect_intent_with_source(message: str):
-    """Detect an intent using the validated ML model for its five approved classes.
+    """Detect an intent using the validated dynamic registered-class model.
 
-    Deterministic rules continue to own intents outside the ML scope. For the
-    five ML intents, a sufficiently confident model prediction is used unless
+    Deterministic rules continue to own intents outside the model class list. For
+    classes present in the validated artifact, a confident model prediction is used unless
     it conflicts with a very strong existing rule for a sensitive cart/order
     action. Any missing, invalid, low-confidence, or failing model safely
     falls back to the existing rule detector.
@@ -297,8 +297,8 @@ def detect_intent_with_source(message: str):
             return rule_intent, rule_confidence, rule_version, "rule"
 
         # The model may not invent a consequential mutation. Adding to a
-        # cart and cancelling an order require the existing explicit rule
-        # signal; the ML model may confirm that signal, but cannot create it.
+        # cart, cancelling an order, or initiating checkout requires the
+        # existing explicit rule signal; the model cannot create that signal.
         if predicted_intent in {"add_to_cart", "cancel_order", "checkout", "checkout_confirm"} and rule_intent != predicted_intent:
             logger.info(
                 "ML mutation prediction %s blocked because the explicit rule signal was %s.",
@@ -307,7 +307,7 @@ def detect_intent_with_source(message: str):
             )
             return rule_intent, rule_confidence, rule_version, "rule"
 
-        # Keep high-confidence existing cart/order rules as a safety guard
+        # Keep high-confidence existing cart/order/checkout rules as a safety guard
         # when the ML model disagrees. A future model-quality milestone can
         # relax this only after per-class evaluation proves it safe.
         if (

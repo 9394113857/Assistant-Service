@@ -268,7 +268,7 @@ jobs:
                   check=True, capture_output=True, text=True,
               )
               pull_requests = json.loads(result.stdout)
-              prefix = f"ml-model/{model_id}-"
+              prefix = f"ml-model/{model_id}"
               matches = [
                   pr for pr in pull_requests
                   if pr.get("merged_at")

@@ -695,6 +695,7 @@ jobs:
       - name: 📧 Deployment Success Email
         id: success_email
         if: success() && steps.email_guard.outputs.send_email == 'true'
+        continue-on-error: true
         uses: dawidd6/action-send-mail@v3
         with:
           server_address: smtp.gmail.com
@@ -754,6 +755,7 @@ jobs:
       - name: 📧 Deployment Failure Email
         id: failure_email
         if: failure() && steps.email_guard.outputs.send_email == 'true'
+        continue-on-error: true
         uses: dawidd6/action-send-mail@v3
         with:
           server_address: smtp.gmail.com

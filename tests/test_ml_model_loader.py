@@ -137,6 +137,24 @@ class DynamicMLModelLoaderTests(unittest.TestCase):
                  patch("app.services.ml_model_loader.joblib.load", return_value=FakeModel(classes)):
                 self.assertIsNone(ml_model_loader.load_model())
 
+    def test_manifest_class_count_must_match_class_list(self):
+        classes = ["checkout", "greeting"]
+        with tempfile.TemporaryDirectory() as directory:
+            artifact_path = os.path.join(directory, "assistant_intent_model.pkl")
+            manifest_path = os.path.join(directory, "model_manifest.json")
+            with open(artifact_path, "wb") as artifact:
+                artifact.write(b"fake-model-bytes")
+            digest = hashlib.sha256(b"fake-model-bytes").hexdigest()
+            manifest = manifest_for(classes, digest)
+            manifest["trained_class_count"] = 1
+            with open(manifest_path, "w", encoding="utf-8") as output:
+                json.dump(manifest, output)
+            with patch.object(ml_model_loader, "MODEL_PATH", artifact_path), \
+                 patch.object(ml_model_loader, "MODEL_MANIFEST_PATH", manifest_path), \
+                 patch("app.services.ml_model_loader.os.path.exists", return_value=True), \
+                 patch("app.services.ml_model_loader.joblib.load", return_value=FakeModel(classes)):
+                self.assertIsNone(ml_model_loader.load_model())
+
     def test_low_quality_manifest_is_rejected(self):
         classes = ["checkout", "greeting"]
         with tempfile.TemporaryDirectory() as directory:

@@ -278,12 +278,15 @@ jobs:
     steps:
       - name: 📥 Checkout Repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: 🔐 Verify trusted training run and exact candidate artifact
         env:
           GH_TOKEN: ${{ secrets.ASSISTANT_ML_PIPELINE_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
           PR_HEAD_REF: ${{ github.head_ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         shell: bash
         run: |
           set -euo pipefail
@@ -318,9 +321,42 @@ jobs:
           fi
 
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            EXPECTED_BRANCH="ml-model/$MODEL_ID"
-            if [ "$PR_HEAD_REF" != "$EXPECTED_BRANCH" ]; then
-              echo "::error::Model PR branch must be exactly $EXPECTED_BRANCH."
+            PR_FILES=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" --jq '.[].filename')
+            MODEL_FILES_CHANGED=false
+            if printf '%s\\n' "$PR_FILES" | grep -Fxq "models/assistant_intent_model.pkl" ||
+               printf '%s\\n' "$PR_FILES" | grep -Fxq "models/model_manifest.json"; then
+              MODEL_FILES_CHANGED=true
+            fi
+
+            if [ "$MODEL_FILES_CHANGED" = "true" ]; then
+              EXPECTED_BRANCH="ml-model/$MODEL_ID"
+              if [ "$PR_HEAD_REF" != "$EXPECTED_BRANCH" ]; then
+                echo "::error::Model artifact or manifest changes are allowed only on branch $EXPECTED_BRANCH."
+                exit 1
+              fi
+
+              git fetch origin main --depth=1
+              MAIN_MANIFEST="$RUNNER_TEMP/main-model-manifest.json"
+              MAIN_MODEL_ID="ml_five_intent_v1"
+              if git show origin/main:models/model_manifest.json > "$MAIN_MANIFEST" 2>/dev/null; then
+                MAIN_MODEL_ID=$(jq -er '.model_id' "$MAIN_MANIFEST")
+                if [[ ! "$MAIN_MODEL_ID" =~ ^model-[0-9]{4,}$ ]]; then
+                  echo "::error::Current main model identity is invalid; refusing model promotion."
+                  exit 1
+                fi
+              fi
+              MAIN_MODEL_NUMBER=0
+              if [[ "$MAIN_MODEL_ID" =~ ^model-([0-9]{4,})$ ]]; then
+                MAIN_MODEL_NUMBER=$((10#${BASH_REMATCH[1]}))
+              fi
+              NEXT_MODEL_NUMBER=$((MAIN_MODEL_NUMBER + 1))
+              EXPECTED_MODEL_ID=$(printf 'model-%04d' "$NEXT_MODEL_NUMBER")
+              if [ "$MODEL_ID" != "$EXPECTED_MODEL_ID" ]; then
+                echo "::error::Model promotion identity must be the next sequence value $EXPECTED_MODEL_ID; found $MODEL_ID."
+                exit 1
+              fi
+            elif [[ "$PR_HEAD_REF" == ml-model/* ]]; then
+              echo "::error::A model promotion branch must change the model artifact and manifest."
               exit 1
             fi
           fi

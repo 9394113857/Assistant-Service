@@ -40,7 +40,7 @@ jobs:
             gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[].filename'
           )
           if [ "${#files[@]}" -ne 2 ] ||
-             ! printf '%s\\n' "${files[@]}" | grep -Fxq "models/assistant_intent_model.pkl" ||
+             ! printf '%s\n' "${files[@]}" | grep -Fxq "models/assistant_intent_model.pkl" ||
              ! printf '%s\\n' "${files[@]}" | grep -Fxq "models/model_manifest.json"; then
             echo "::error::Merged promotion PR did not contain exactly the approved model files."
             exit 1

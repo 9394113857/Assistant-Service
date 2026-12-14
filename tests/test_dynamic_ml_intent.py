@@ -30,8 +30,10 @@ class DynamicMLIntentRoutingTests(unittest.TestCase):
         self.assertEqual(result, ("greeting", 0.95, "model-0001", "ml"))
 
     def test_model_cannot_initiate_checkout_or_checkout_confirmation(self):
-        for intent in ("checkout", "checkout_confirm"):
-            model = FakeModel(["checkout", "checkout_confirm"], intent, [0.05, 0.95])
+        for intent in ("add_to_cart", "cancel_order", "checkout", "checkout_confirm"):
+            classes = [intent, "greeting"] if intent != "greeting" else ["checkout", intent]
+            probabilities = [0.95, 0.05]
+            model = FakeModel(classes, intent, probabilities)
             with self.subTest(intent=intent):
                 with patch("app.services.intent_service.get_model", return_value=(model, "model-0002")):
                     result = detect_intent_with_source("blorptastic phrase")

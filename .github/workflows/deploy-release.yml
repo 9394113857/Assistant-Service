@@ -421,6 +421,8 @@ jobs:
           LIVE_MODEL_ID=$(jq -r '.build.model_id // empty' /tmp/assistant-health.json)
           LIVE_MODEL_LOADED=$(jq -r '.build.model_loaded // false' /tmp/assistant-health.json)
           LIVE_MODEL_SHA=$(jq -r '.build.artifact_sha256 // empty' /tmp/assistant-health.json)
+          LIVE_MODEL_PR_URL=$(jq -r '.build.model_promotion_pr_url // "unavailable"' /tmp/assistant-health.json)
+          LIVE_MODEL_MERGE_COMMIT=$(jq -r '.build.model_promotion_merge_commit // "unavailable"' /tmp/assistant-health.json)
           if [ "$LIVE_COMMIT" != "$EXPECTED_COMMIT" ] ||
              [ "$LIVE_MODEL_ID" != "$EXPECTED_MODEL_ID" ] ||
              [ "$LIVE_MODEL_LOADED" != "true" ] ||
@@ -430,6 +432,8 @@ jobs:
             echo "Live commit=$LIVE_COMMIT model=$LIVE_MODEL_ID loaded=$LIVE_MODEL_LOADED sha=$LIVE_MODEL_SHA"
             exit 1
           fi
+          echo "model_promotion_pr_url=$LIVE_MODEL_PR_URL" >> "$GITHUB_OUTPUT"
+          echo "model_promotion_merge_commit=$LIVE_MODEL_MERGE_COMMIT" >> "$GITHUB_OUTPUT"
           echo "Live service verified: commit=$LIVE_COMMIT model=$LIVE_MODEL_ID artifact=$LIVE_MODEL_SHA"
 
       - name: 📧 Deployment or Rollback Result Email
@@ -454,6 +458,8 @@ jobs:
             Commit: ${{ steps.target.outputs.commit }}
             Model identity: ${{ steps.target.outputs.model_id }}
             Artifact SHA-256: ${{ steps.target.outputs.model_sha256 }}
+            Model promotion PR: ${{ steps.health.outputs.model_promotion_pr_url || "unavailable" }}
+            Model promotion merge commit: ${{ steps.health.outputs.model_promotion_merge_commit || "unavailable" }}
             Render deploy ID: ${{ steps.render.outputs.deploy_id || 'not created' }}
             Image: ${{ steps.render.outputs.image_url || 'not deployed' }}
             Health verification: ${{ steps.health.outcome || 'not completed' }}

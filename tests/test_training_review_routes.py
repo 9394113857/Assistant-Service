@@ -87,7 +87,9 @@ class TrainingReviewRouteTests(unittest.TestCase):
         show_orders = next(item for item in payload["classes"] if item["intent"] == "show_orders")
         self.assertEqual(show_orders["reviewed_unique_examples"], 1)
         self.assertEqual(show_orders["additional_examples_needed"], 9)
-        self.assertEqual(show_orders["pending_review_records"], 1)
+        self.assertEqual(show_orders["pending_review_records"], 0)
+        unknown = next(item for item in payload["classes"] if item["intent"] == "unknown")
+        self.assertEqual(unknown["pending_review_records"], 1)
 
     def test_review_queue_can_filter_by_intent(self):
         response = self.client.get(

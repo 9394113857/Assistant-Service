@@ -525,6 +525,7 @@ jobs:
             Commit: ${{ steps.target.outputs.commit }}
             Model identity: ${{ steps.target.outputs.model_id }}
             Artifact SHA-256: ${{ steps.target.outputs.model_sha256 }}
+            Immutable image digest: ${{ steps.image.outputs.image_digest_url || 'not resolved' }}
             Model promotion PR: ${{ steps.health.outputs.model_promotion_pr_url || "unavailable" }}
             Model promotion merge commit: ${{ steps.health.outputs.model_promotion_merge_commit || "unavailable" }}
             Render deploy ID: ${{ steps.render.outputs.deploy_id || 'not created' }}

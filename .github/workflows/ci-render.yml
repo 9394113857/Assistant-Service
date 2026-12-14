@@ -237,6 +237,104 @@ jobs:
           echo "======================================"
 
   # ============================================================
+  # JOB 2: MODEL ARTIFACT AND MANIFEST VALIDATION
+  # ============================================================
+  model-artifact-validation:
+    name: 🧾 Model Artifact Validation
+    runs-on: ubuntu-latest
+    needs:
+      - ci
+    steps:
+      - name: 📦 Checkout Repository
+        uses: actions/checkout@v4
+      - name: 🐍 Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: 📦 Install Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: 🔎 Validate Current or Promoted Model Contract
+        run: |
+          python - <<'PY'
+          from app.services.ml_model_loader import load_model, get_model
+          loaded = load_model()
+          if loaded is None:
+              raise SystemExit("Model artifact failed loader compatibility/integrity validation.")
+          model, version = get_model()
+          if model is None or not version:
+              raise SystemExit("Validated model identity was not returned.")
+          print(f"Validated model identity: {version}")
+          print("Model artifact, class registry, manifest and SHA-256 checks passed.")
+          PY
+
+  # ============================================================
+  # JOB 3: RESTRICTED MODEL-ONLY AUTO-MERGE
+  # ============================================================
+  # Source-code, handler, workflow, API, schema and dependency PRs are
+  # never auto-merged by this job. Only the two model files from the
+  # trusted ml-model/* promotion branch are eligible.
+  auto-merge-model-pr:
+    name: 🤖 Auto-Merge Verified Model-Only PR
+    runs-on: ubuntu-latest
+    needs:
+      - ci
+      - model-artifact-validation
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.base.ref == 'main'
+      && github.event.pull_request.draft == false
+      && startsWith(github.head_ref, 'ml-model/')
+      && needs.ci.result == 'success'
+      && needs.model-artifact-validation.result == 'success'
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: 🔐 Verify exact model-only change set and request auto-merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_HEAD_BRANCH: ${{ github.head_ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$PR_HEAD_BRANCH" != ml-model/* ]] ||
+             [[ "$PR_TITLE" != "🧠 Promote Assistant ML model "* ]]; then
+            echo "::notice::PR does not match the trusted model-promotion identity; auto-merge not requested."
+            exit 0
+          fi
+
+          mapfile -t changed_files < <(
+            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[].filename'
+          )
+          expected_files=("models/assistant_intent_model.pkl" "models/model_manifest.json")
+          if [ "${#changed_files[@]}" -ne 2 ]; then
+            echo "::notice::PR changes ${#changed_files[@]} files; exact two-file model allowlist required."
+            exit 0
+          fi
+          for expected in "${expected_files[@]}"; do
+            if ! printf '%s\n' "${changed_files[@]}" | grep -Fxq "$expected"; then
+              echo "::notice::Missing allowed model file $expected; auto-merge not requested."
+              exit 0
+            fi
+          done
+          for changed in "${changed_files[@]}"; do
+            if [[ "$changed" != "models/assistant_intent_model.pkl" &&
+                  "$changed" != "models/model_manifest.json" ]]; then
+              echo "::notice::Disallowed file $changed; auto-merge not requested."
+              exit 0
+            fi
+          done
+
+          gh pr merge "$PR_NUMBER" --auto --squash --match-head-commit "$PR_HEAD_SHA"
+          echo "✅ Auto-merge requested for verified model-only PR #$PR_NUMBER."
+
+  # ============================================================
   # JOB 2: DOCKER BUILD AND PUSH
   # ============================================================
   docker-release:

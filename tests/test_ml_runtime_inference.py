@@ -60,11 +60,12 @@ class RuntimeMLIntentTests(unittest.TestCase):
         self.assertEqual(source, "ml")
 
     @patch("app.services.intent_service.get_model")
-    def test_non_ml_rule_intents_are_preserved_without_calling_model(self, mock_get_model):
+    def test_weather_rule_is_preserved_when_no_dynamic_model_is_loaded(self, mock_get_model):
+        mock_get_model.return_value = (None, "ml_five_intent_v1")
         result = detect_intent_with_source("weather in Hyderabad")
 
         self.assertEqual(result, ("weather", 0.94, "rule_v4", "rule"))
-        mock_get_model.assert_not_called()
+        mock_get_model.assert_called_once()
 
     @patch("app.services.intent_service.get_model")
     def test_missing_model_uses_existing_rule_fallback(self, mock_get_model):

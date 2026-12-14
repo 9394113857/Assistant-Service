@@ -535,6 +535,7 @@ jobs:
       - name: 🛡️ Prevent duplicate manual deployment emails
         id: email_guard
         if: always()
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.run_id }}

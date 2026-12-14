@@ -2,7 +2,10 @@ import logging
 import math
 import re
 
-from app.services.ml_intent_scope import INITIAL_ML_INTENTS, model_matches_initial_scope
+from app.services.ml_intent_scope import (
+    SUPPORTED_REVIEW_INTENTS,
+    model_matches_supported_scope,
+)
 from app.services.ml_model_loader import get_model
 
 logger = logging.getLogger(__name__)
@@ -241,9 +244,8 @@ def detect_intent_with_source(message: str):
     if not normalized:
         return rule_intent, rule_confidence, rule_version, "rule"
 
-    # Preserve every existing deterministic intent outside the initial
-    # five-class model. The five-class classifier must not absorb them.
-    if rule_intent not in INITIAL_ML_INTENTS and rule_intent != "unknown":
+    # Preserve every existing deterministic intent outside the trained model class list. The classifier must not absorb them.
+    if rule_intent not in SUPPORTED_REVIEW_INTENTS and rule_intent != "unknown":
         return rule_intent, rule_confidence, rule_version, "rule"
 
     model, loaded_model_version = get_model()
@@ -251,7 +253,7 @@ def detect_intent_with_source(message: str):
         return rule_intent, rule_confidence, rule_version, "rule"
 
     try:
-        if not model_matches_initial_scope(model):
+        if not model_matches_supported_scope(model):
             logger.warning("Runtime ML model rejected because its classes do not match the approved scope.")
             return rule_intent, rule_confidence, rule_version, "rule"
 
@@ -264,6 +266,9 @@ def detect_intent_with_source(message: str):
             classes = getattr(classifier, "classes_", None)
 
         class_names = [str(label) for label in classes]
+        if rule_intent != "unknown" and rule_intent not in class_names:
+            return rule_intent, rule_confidence, rule_version, "rule"
+
         if len(predicted_values) == 0 or len(probability_values) == 0 or len(probability_values[0]) == 0:
             raise ValueError("The ML model returned an empty prediction.")
 
@@ -294,7 +299,7 @@ def detect_intent_with_source(message: str):
         # The model may not invent a consequential mutation. Adding to a
         # cart and cancelling an order require the existing explicit rule
         # signal; the ML model may confirm that signal, but cannot create it.
-        if predicted_intent in {"add_to_cart", "cancel_order"} and rule_intent != predicted_intent:
+        if predicted_intent in {"add_to_cart", "cancel_order", "checkout", "checkout_confirm"} and rule_intent != predicted_intent:
             logger.info(
                 "ML mutation prediction %s blocked because the explicit rule signal was %s.",
                 predicted_intent,
@@ -306,7 +311,7 @@ def detect_intent_with_source(message: str):
         # when the ML model disagrees. A future model-quality milestone can
         # relax this only after per-class evaluation proves it safe.
         if (
-            rule_intent in INITIAL_ML_INTENTS
+            rule_intent in class_names
             and rule_confidence >= RULE_OVERRIDE_THRESHOLD
             and predicted_intent != rule_intent
         ):

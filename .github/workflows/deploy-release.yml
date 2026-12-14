@@ -357,28 +357,53 @@ jobs:
             IMAGE_DIGEST_URL=$(docker image inspect --format '{{ index .RepoDigests 0 }}' "$IMAGE_URL")
           else
             mkdir -p release-image-manifest
-            gh run download "$CI_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            if gh run download "$CI_RUN_ID" --repo "$GITHUB_REPOSITORY" \
               --name "assistant-service-release-$IMAGE_TAG-manifest" \
-              --dir release-image-manifest
-            MANIFEST="release-image-manifest/release-image-manifest.json"
-            if [ ! -s "$MANIFEST" ]; then
-              echo "::error::The selected release has no retained immutable image manifest."
-              exit 1
+              --dir release-image-manifest; then
+              MANIFEST="release-image-manifest/release-image-manifest.json"
+              if [ ! -s "$MANIFEST" ]; then
+                echo "::error::Downloaded release image manifest is empty."
+                exit 1
+              fi
+              RELEASE_TAG=$(jq -r '.release_tag // empty' "$MANIFEST")
+              RELEASE_COMMIT=$(jq -r '.release_commit // empty' "$MANIFEST")
+              RELEASE_MODEL=$(jq -r '.model_id // empty' "$MANIFEST")
+              RELEASE_MODEL_SHA=$(jq -r '.artifact_sha256 // empty' "$MANIFEST")
+              IMAGE_DIGEST_URL=$(jq -r '.image_digest_url // empty' "$MANIFEST")
+              if [ "$RELEASE_TAG" != "$IMAGE_TAG" ] ||
+                 [ "$RELEASE_COMMIT" != "$TARGET_COMMIT" ] ||
+                 [ "$RELEASE_MODEL" != "$EXPECTED_MODEL_ID" ] ||
+                 [ "$RELEASE_MODEL_SHA" != "$EXPECTED_MODEL_SHA" ]; then
+                echo "::error::Release image manifest does not match the selected tag, commit and model artifact."
+                cat "$MANIFEST"
+                exit 1
+              fi
+            else
+              echo "::warning::Release image manifest expired or unavailable; verifying the immutable image tag and embedded build metadata."
+              echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
+              IMAGE_URL="docker.io/$DOCKERHUB_USERNAME/assistant-service:$IMAGE_TAG"
+              docker pull "$IMAGE_URL"
+              IMAGE_REVISION=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE_URL")
+              if [ "$IMAGE_REVISION" != "$TARGET_COMMIT" ]; then
+                echo "::error::Docker image label does not match the selected release commit."
+                exit 1
+              fi
+              CONTAINER_ID=$(docker create "$IMAGE_URL")
+              docker cp "$CONTAINER_ID:/app/build_info.json" /tmp/release-build-info.json
+              docker rm "$CONTAINER_ID" >/dev/null
+              RELEASE_COMMIT=$(jq -r '.commit // empty' /tmp/release-build-info.json)
+              RELEASE_MODEL=$(jq -r '.model_id // empty' /tmp/release-build-info.json)
+              RELEASE_MODEL_SHA=$(jq -r '.artifact_sha256 // empty' /tmp/release-build-info.json)
+              if [ "$RELEASE_COMMIT" != "$TARGET_COMMIT" ] ||
+                 [ "$RELEASE_MODEL" != "$EXPECTED_MODEL_ID" ] ||
+                 [ "$RELEASE_MODEL_SHA" != "$EXPECTED_MODEL_SHA" ]; then
+                echo "::error::Embedded image metadata does not match the selected release and model."
+                cat /tmp/release-build-info.json
+                exit 1
+              fi
+              IMAGE_DIGEST_URL=$(docker image inspect --format '{{ index .RepoDigests 0 }}' "$IMAGE_URL")
             fi
-            RELEASE_TAG=$(jq -r '.release_tag // empty' "$MANIFEST")
-            RELEASE_COMMIT=$(jq -r '.release_commit // empty' "$MANIFEST")
-            RELEASE_MODEL=$(jq -r '.model_id // empty' "$MANIFEST")
-            RELEASE_MODEL_SHA=$(jq -r '.artifact_sha256 // empty' "$MANIFEST")
-            IMAGE_DIGEST_URL=$(jq -r '.image_digest_url // empty' "$MANIFEST")
-            if [ "$RELEASE_TAG" != "$IMAGE_TAG" ] ||
-               [ "$RELEASE_COMMIT" != "$TARGET_COMMIT" ] ||
-               [ "$RELEASE_MODEL" != "$EXPECTED_MODEL_ID" ] ||
-               [ "$RELEASE_MODEL_SHA" != "$EXPECTED_MODEL_SHA" ]; then
-              echo "::error::Release image manifest does not match the selected tag, commit and model artifact."
-              cat "$MANIFEST"
-              exit 1
-            fi
-          fi
+                    fi
           if [[ ! "$IMAGE_DIGEST_URL" =~ @sha256:[a-f0-9]{64}$ ]]; then
             echo "::error::No valid immutable image digest was resolved."
             exit 1

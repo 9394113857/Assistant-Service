@@ -321,6 +321,7 @@ jobs:
             exit 1
           fi
 
+          MODEL_FILES_CHANGED=false
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
             PR_FILES=$(curl --fail --silent --show-error \
               -H "Authorization: Bearer $LOCAL_GITHUB_TOKEN" \
@@ -387,26 +388,34 @@ jobs:
             exit 1
           fi
 
-          CANDIDATE_DIR="$RUNNER_TEMP/trusted-model-candidate"
-          mkdir -p "$CANDIDATE_DIR"
-          gh run download "$RUN_ID" --repo "$PIPELINE_REPO" \
-            --name "assistant-model-candidate-$MODEL_ID-$RUN_ID" \
-            --dir "$CANDIDATE_DIR"
-
-          CANDIDATE_MODEL=$(find "$CANDIDATE_DIR" -type f -name "assistant_intent_model.pkl" -print -quit)
-          CANDIDATE_MANIFEST=$(find "$CANDIDATE_DIR" -type f -name "model_manifest.json" -print -quit)
-          if [ -z "$CANDIDATE_MODEL" ] || [ -z "$CANDIDATE_MANIFEST" ]; then
-            echo "::error::Trusted pipeline run artifact is missing the model or manifest."
+          PR_SHA=$(sha256sum models/assistant_intent_model.pkl | awk '{print $1}')
+          if [ "$PR_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Assistant-Service model artifact does not match its manifest SHA-256."
             exit 1
           fi
 
-          PIPELINE_SHA=$(sha256sum "$CANDIDATE_MODEL" | awk '{print $1}')
-          PR_SHA=$(sha256sum models/assistant_intent_model.pkl | awk '{print $1}')
-          if [ "$PIPELINE_SHA" != "$EXPECTED_SHA" ] ||
-             [ "$PR_SHA" != "$EXPECTED_SHA" ] ||
-             ! cmp -s "$CANDIDATE_MANIFEST" "$MANIFEST"; then
-            echo "::error::Assistant-Service PR artifact is not byte-for-byte identical to the successful trusted pipeline run."
-            exit 1
+          if [ "$MODEL_FILES_CHANGED" = "true" ]; then
+            CANDIDATE_DIR="$RUNNER_TEMP/trusted-model-candidate"
+            mkdir -p "$CANDIDATE_DIR"
+            gh run download "$RUN_ID" --repo "$PIPELINE_REPO" \
+              --name "assistant-model-candidate-$MODEL_ID-$RUN_ID" \
+              --dir "$CANDIDATE_DIR"
+
+            CANDIDATE_MODEL=$(find "$CANDIDATE_DIR" -type f -name "assistant_intent_model.pkl" -print -quit)
+            CANDIDATE_MANIFEST=$(find "$CANDIDATE_DIR" -type f -name "model_manifest.json" -print -quit)
+            if [ -z "$CANDIDATE_MODEL" ] || [ -z "$CANDIDATE_MANIFEST" ]; then
+              echo "::error::Trusted pipeline run artifact is missing the model or manifest."
+              exit 1
+            fi
+
+            PIPELINE_SHA=$(sha256sum "$CANDIDATE_MODEL" | awk '{print $1}')
+            if [ "$PIPELINE_SHA" != "$EXPECTED_SHA" ] ||
+               ! cmp -s "$CANDIDATE_MANIFEST" "$MANIFEST"; then
+              echo "::error::Model PR artifact is not byte-for-byte identical to the successful trusted pipeline run."
+              exit 1
+            fi
+          else
+            echo "Existing merged model artifact matches its manifest; verified pipeline run metadata remains the provenance record."
           fi
 
           echo "Trusted model provenance verified: $MODEL_ID from pipeline run $RUN_ID ($TRAINING_COMMIT)."

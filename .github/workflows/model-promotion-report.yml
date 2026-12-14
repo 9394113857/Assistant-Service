@@ -81,6 +81,7 @@ jobs:
 
       - name: 🛡️ Prevent duplicate model promotion emails
         id: email_guard
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}

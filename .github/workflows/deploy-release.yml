@@ -310,17 +310,82 @@ jobs:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           IMAGE_TAG: ${{ steps.target.outputs.image_tag }}
+          TARGET_COMMIT: ${{ steps.target.outputs.commit }}
+        shell: bash
         run: |
           set -euo pipefail
           echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
           IMAGE_URL="docker.io/$DOCKERHUB_USERNAME/assistant-service:$IMAGE_TAG"
           if docker manifest inspect "$IMAGE_URL" >/dev/null 2>&1; then
-            echo "Immutable image already exists; reusing exact commit image $IMAGE_URL."
+            docker pull "$IMAGE_URL"
+            EXISTING_REVISION=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE_URL")
+            if [ "$EXISTING_REVISION" != "$TARGET_COMMIT" ]; then
+              echo "::error::The immutable commit image tag already exists for another commit."
+              exit 1
+            fi
+            echo "Reusing exact existing commit image $IMAGE_URL."
           else
-            docker build -t "$IMAGE_URL" .
+            docker build \
+              --label "org.opencontainers.image.revision=$TARGET_COMMIT" \
+              --label "org.opencontainers.image.version=$IMAGE_TAG" \
+              -t "$IMAGE_URL" .
             docker push "$IMAGE_URL"
-            echo "Published immutable controlled exact-commit image: $IMAGE_URL"
+            echo "Published exact commit image: $IMAGE_URL"
           fi
+
+      - name: 🔎 Resolve exact immutable image digest
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          IMAGE_TAG: ${{ steps.target.outputs.image_tag }}
+          NEEDS_BUILD: ${{ steps.target.outputs.needs_build }}
+          CI_RUN_ID: ${{ steps.target.outputs.ci_run_id }}
+          TARGET_COMMIT: ${{ steps.target.outputs.commit }}
+          EXPECTED_MODEL_ID: ${{ steps.target.outputs.model_id }}
+          EXPECTED_MODEL_SHA: ${{ steps.target.outputs.model_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$NEEDS_BUILD" = "true" ]; then
+            IMAGE_URL="docker.io/$DOCKERHUB_USERNAME/assistant-service:$IMAGE_TAG"
+            docker pull "$IMAGE_URL"
+            IMAGE_REVISION=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE_URL")
+            if [ "$IMAGE_REVISION" != "$TARGET_COMMIT" ]; then
+              echo "::error::Commit image label does not match the exact requested SHA."
+              exit 1
+            fi
+            IMAGE_DIGEST_URL=$(docker image inspect --format '{{ index .RepoDigests 0 }}' "$IMAGE_URL")
+          else
+            mkdir -p release-image-manifest
+            gh run download "$CI_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+              --name "assistant-service-release-$IMAGE_TAG-manifest" \
+              --dir release-image-manifest
+            MANIFEST="release-image-manifest/release-image-manifest.json"
+            if [ ! -s "$MANIFEST" ]; then
+              echo "::error::The selected release has no retained immutable image manifest."
+              exit 1
+            fi
+            RELEASE_TAG=$(jq -r '.release_tag // empty' "$MANIFEST")
+            RELEASE_COMMIT=$(jq -r '.release_commit // empty' "$MANIFEST")
+            RELEASE_MODEL=$(jq -r '.model_id // empty' "$MANIFEST")
+            RELEASE_MODEL_SHA=$(jq -r '.artifact_sha256 // empty' "$MANIFEST")
+            IMAGE_DIGEST_URL=$(jq -r '.image_digest_url // empty' "$MANIFEST")
+            if [ "$RELEASE_TAG" != "$IMAGE_TAG" ] ||
+               [ "$RELEASE_COMMIT" != "$TARGET_COMMIT" ] ||
+               [ "$RELEASE_MODEL" != "$EXPECTED_MODEL_ID" ] ||
+               [ "$RELEASE_MODEL_SHA" != "$EXPECTED_MODEL_SHA" ]; then
+              echo "::error::Release image manifest does not match the selected tag, commit and model artifact."
+              cat "$MANIFEST"
+              exit 1
+            fi
+          fi
+          if [[ ! "$IMAGE_DIGEST_URL" =~ @sha256:[a-f0-9]{64}$ ]]; then
+            echo "::error::No valid immutable image digest was resolved."
+            exit 1
+          fi
+          echo "image_digest_url=$IMAGE_DIGEST_URL" >> "$GITHUB_OUTPUT"
+          echo "Resolved immutable image digest: $IMAGE_DIGEST_URL"
 
       - name: 🚀 Trigger Exact Render Image Deployment
         id: render

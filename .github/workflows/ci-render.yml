@@ -77,6 +77,8 @@ jobs:
       # --------------------------------------------------------
       - name: 📦 Checkout Repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       # --------------------------------------------------------
       # STEP 2: SETUP PYTHON
@@ -168,6 +170,31 @@ jobs:
       # --------------------------------------------------------
       # CI validation notification: dependencies, required files,
       # Python syntax, and automated unit tests.
+      - name: 🔒 Validate immutable release tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG_CREATED: ${{ github.event.created }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$TAG_CREATED" != "true" ]; then
+            echo "::error::Release tags are immutable. This tag was updated, not newly created."
+            exit 1
+          fi
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid semantic version release tag: $RELEASE_TAG"
+            exit 1
+          fi
+          git fetch --force origin main
+          TAG_SHA=$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")
+          MAIN_SHA=$(git rev-parse refs/remotes/origin/main)
+          git merge-base --is-ancestor "$TAG_SHA" "$MAIN_SHA" || {
+            echo "::error::Assistant-Service release tag must point to a commit already merged into main."
+            exit 1
+          }
+          echo "Immutable Assistant-Service release tag $RELEASE_TAG points to main history at $TAG_SHA."
+
       - name: 📧 CI Validation Success Email
         if: success()
         uses: dawidd6/action-send-mail@v3

@@ -96,6 +96,7 @@ jobs:
             local jobs
             local ci_result
             local docker_result
+            local model_validation_result
 
             run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci-render.yml/runs?head_sha=$sha&per_page=100" \
               --jq ".workflow_runs[] | select(.head_branch == \"$tag\" and .event == \"push\" and .conclusion == \"success\") | .id" | head -n 1)
@@ -105,9 +106,10 @@ jobs:
             fi
             jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100")
             ci_result=$(printf '%s' "$jobs" | jq -r '[.jobs[] | select(.name == "🧪 Assistant Service CI")][0].conclusion // "missing"')
-            docker_result=$(printf '%s' "$jobs" | jq -r '[.jobs[] | select(.name == "🐳 Docker Build and Push")][0].conclusion // "missing"')
-            if [ "$ci_result" != "success" ] || [ "$docker_result" != "success" ]; then
-              echo "::error::The release tag must have successful CI and Docker publishing."
+            docker_result=$(printf '%s' "$jobs" | jq -r '[.jobs[] | select(.name == "🐳 Docker Release")][0].conclusion // "missing"')
+            model_validation_result=$(printf '%s' "$jobs" | jq -r '[.jobs[] | select(.name == "🧾 Model Artifact Validation")][0].conclusion // "missing"')
+            if [ "$ci_result" != "success" ] || [ "$model_validation_result" != "success" ] || [ "$docker_result" != "success" ]; then
+              echo "::error::The release tag must have successful CI, model artifact validation and Docker publishing."
               exit 1
             fi
             echo "$run_id"

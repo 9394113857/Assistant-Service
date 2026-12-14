@@ -8,6 +8,7 @@ on:
 permissions:
   contents: read
   pull-requests: read
+  actions: read
 
 concurrency:
   group: assistant-model-promotion-report-${{ github.event.pull_request.number }}
@@ -78,8 +79,27 @@ jobs:
           cat model_report.env >> "$GITHUB_OUTPUT"
           echo "Merged model manifest and artifact hash verified."
 
+      - name: 🛡️ Prevent duplicate model promotion emails
+        id: email_guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARTIFACT_NAME="model-promotion-email-sent-pr-$PR_NUMBER"
+          EXISTING=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+            --jq "[.artifacts[] | select(.name == \"$ARTIFACT_NAME\" and .expired == false)] | length")
+          if [ "$EXISTING" -gt 0 ]; then
+            echo "send_email=false" >> "$GITHUB_OUTPUT"
+            echo "Promotion email for PR #$PR_NUMBER was already sent; duplicate suppressed."
+          else
+            echo "send_email=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: 📧 Send model promotion email
-        if: success()
+        id: promotion_email
+        if: success() && steps.email_guard.outputs.send_email == 'true'
         continue-on-error: true
         uses: dawidd6/action-send-mail@v3
         with:
@@ -113,6 +133,20 @@ jobs:
             PRODUCTION: Not deployed. Review the model metrics and then create a new immutable Assistant-Service release tag. Tag-triggered CI/CD will publish and deploy the exact release image.
             Manual deployment/rollback workflow: ${{ github.server_url }}/${{ github.repository }}/actions/workflows/deploy-release.yml
             Report run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+      - name: 🧾 Record successful promotion email
+        if: steps.promotion_email.outcome == 'success' && steps.email_guard.outputs.send_email == 'true'
+        run: |
+          printf 'Promotion email sent for PR #%s\\n' "${{ github.event.pull_request.number }}" > promotion-email-sent.txt
+
+      - name: 📦 Archive promotion email idempotency marker
+        if: steps.promotion_email.outcome == 'success' && steps.email_guard.outputs.send_email == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: model-promotion-email-sent-pr-${{ github.event.pull_request.number }}
+          path: promotion-email-sent.txt
+          if-no-files-found: error
+          retention-days: 90
 
       - name: 📧 Promotion report validation failure email
         if: failure()

@@ -369,7 +369,7 @@ jobs:
   # JOB 2: DOCKER BUILD AND PUSH
   # ============================================================
   docker-release:
-    name: 🐳 Docker Build and Push
+    name: 🐳 Docker Release
     runs-on: ubuntu-latest
 
     # Docker must wait for CI and model artifact validation to finish successfully.

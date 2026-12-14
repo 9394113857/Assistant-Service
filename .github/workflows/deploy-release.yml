@@ -315,9 +315,13 @@ jobs:
           set -euo pipefail
           echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
           IMAGE_URL="docker.io/$DOCKERHUB_USERNAME/assistant-service:$IMAGE_TAG"
-          docker build -t "$IMAGE_URL" .
-          docker push "$IMAGE_URL"
-          echo "Published controlled exact-commit image: $IMAGE_URL"
+          if docker manifest inspect "$IMAGE_URL" >/dev/null 2>&1; then
+            echo "Immutable image already exists; reusing exact commit image $IMAGE_URL."
+          else
+            docker build -t "$IMAGE_URL" .
+            docker push "$IMAGE_URL"
+            echo "Published immutable controlled exact-commit image: $IMAGE_URL"
+          fi
 
       - name: 🚀 Trigger Exact Render Image Deployment
         id: render

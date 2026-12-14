@@ -44,7 +44,7 @@ class OrderLifecycleIntentTests(unittest.TestCase):
     def test_lifecycle_intents_are_registered_for_dynamic_model_with_handlers(self):
         for intent in ("checkout", "checkout_confirm", "show_order_details"):
             self.assertIn(intent, SUPPORTED_REVIEW_INTENTS)
-            self.assertIn(intent, INITIAL_ML_INTENTS)
+            self.assertNotIn(intent, INITIAL_ML_INTENTS)
             self.assertIn(intent, INTENT_HANDLER_MAP)
 
 

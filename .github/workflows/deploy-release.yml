@@ -337,7 +337,9 @@ jobs:
         id: image
         env:
           GH_TOKEN: ${{ github.token }}
-          IMAGE_DIGEST_URL: ${{ steps.image.outputs.image_digest_url }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          IMAGE_TAG: ${{ steps.target.outputs.image_tag }}
           NEEDS_BUILD: ${{ steps.target.outputs.needs_build }}
           CI_RUN_ID: ${{ steps.target.outputs.ci_run_id }}
           TARGET_COMMIT: ${{ steps.target.outputs.commit }}
@@ -403,7 +405,7 @@ jobs:
               fi
               IMAGE_DIGEST_URL=$(docker image inspect --format '{{ index .RepoDigests 0 }}' "$IMAGE_URL")
             fi
-                    fi
+          fi
           if [[ ! "$IMAGE_DIGEST_URL" =~ @sha256:[a-f0-9]{64}$ ]]; then
             echo "::error::No valid immutable image digest was resolved."
             exit 1
@@ -416,8 +418,7 @@ jobs:
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
           RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          IMAGE_TAG: ${{ steps.target.outputs.image_tag }}
+          IMAGE_DIGEST_URL: ${{ steps.image.outputs.image_digest_url }}
         shell: bash
         run: |
           set -euo pipefail
@@ -427,7 +428,7 @@ jobs:
               exit 1
             fi
           done
-          IMAGE_URL="docker.io/$DOCKERHUB_USERNAME/assistant-service:$IMAGE_TAG"
+          IMAGE_URL="$IMAGE_DIGEST_URL"
           BODY=$(jq -n --arg imageUrl "$IMAGE_URL" '{imageUrl:$imageUrl,clearCache:"do_not_clear"}')
           HTTP_STATUS=$(curl --silent --show-error --output /tmp/render-deploy.json --write-out "%{http_code}" \
             --request POST --header "Authorization: Bearer $RENDER_API_KEY" \
@@ -446,6 +447,7 @@ jobs:
             exit 1
           fi
           echo "deploy_id=$DEPLOY_ID" >> "$GITHUB_OUTPUT"
+          echo "image_url=$IMAGE_URL" >> "$GITHUB_OUTPUT"
           echo "image_url=$IMAGE_URL" >> "$GITHUB_OUTPUT"
           echo "Render accepted deployment $DEPLOY_ID for $IMAGE_URL"
 

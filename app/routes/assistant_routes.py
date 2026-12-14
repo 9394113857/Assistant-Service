@@ -4,6 +4,7 @@ from urllib.parse import urlsplit, urlunsplit
 import requests
 from jwt.exceptions import ExpiredSignatureError
 from datetime import datetime
+import re
 from functools import wraps
 
 from flask import Blueprint, request, jsonify
@@ -14,7 +15,7 @@ from flask_jwt_extended import (
     verify_jwt_in_request,
 )
 from flask_jwt_extended.exceptions import JWTExtendedException
-from sqlalchemy import text
+from sqlalchemy import or_, text
 
 from app.extensions import db
 from app.models.assistant_training_log import AssistantTrainingLog
@@ -290,6 +291,91 @@ def training_review_intents(reviewer_id):
     }), 200
 
 
+
+@assistant_bp.get("/training/readiness")
+@admin_required
+def training_readiness(reviewer_id):
+    """Return per-intent counts using the same deduplication rules as ML training."""
+    minimum_examples = 10
+    reviewed_rows = (
+        AssistantTrainingLog.query
+        .filter(
+            AssistantTrainingLog.actual_intent.is_not(None),
+            AssistantTrainingLog.reviewer_user_id.is_not(None),
+            AssistantTrainingLog.reviewed_at.is_not(None),
+        )
+        .all()
+    )
+
+    # Match assistant-ml-pipeline/intent_scope.py: normalize case/whitespace,
+    # exclude messages with conflicting human labels, then count unique messages.
+    message_labels = {}
+    reviewed_record_counts = {intent: 0 for intent in SUPPORTED_REVIEW_INTENTS}
+    for item in reviewed_rows:
+        intent = (item.actual_intent or "").strip().casefold()
+        message = re.sub(r"\s+", " ", (item.user_message or "").casefold()).strip()
+        if intent not in reviewed_record_counts or not message:
+            continue
+        reviewed_record_counts[intent] += 1
+        message_labels.setdefault(message, set()).add(intent)
+
+    unique_counts = {intent: 0 for intent in SUPPORTED_REVIEW_INTENTS}
+    conflicting_messages = 0
+    for labels in message_labels.values():
+        if len(labels) != 1:
+            conflicting_messages += 1
+            continue
+        unique_counts[next(iter(labels))] += 1
+
+    pending_counts = {intent: 0 for intent in SUPPORTED_REVIEW_INTENTS}
+    pending_rows = (
+        AssistantTrainingLog.query
+        .filter(AssistantTrainingLog.actual_intent.is_(None))
+        .all()
+    )
+    for item in pending_rows:
+        predicted = (item.predicted_intent or "").strip().casefold()
+        if predicted in pending_counts:
+            pending_counts[predicted] += 1
+
+    classes = []
+    eligible_classes = 0
+    reviewed_classes = 0
+    for intent in sorted(SUPPORTED_REVIEW_INTENTS):
+        count = unique_counts[intent]
+        if count >= minimum_examples:
+            status = "eligible"
+            eligible_classes += 1
+        elif count == 0:
+            status = "not_started"
+        else:
+            status = "needs_examples"
+        if count > 0:
+            reviewed_classes += 1
+        classes.append({
+            "intent": intent,
+            "reviewed_unique_examples": count,
+            "reviewed_records": reviewed_record_counts[intent],
+            "pending_review_records": pending_counts[intent],
+            "minimum_required": minimum_examples,
+            "additional_examples_needed": max(0, minimum_examples - count),
+            "status": status,
+        })
+
+    return jsonify({
+        "classes": classes,
+        "registered_intent_classes": len(SUPPORTED_REVIEW_INTENTS),
+        "reviewed_intent_classes": reviewed_classes,
+        "eligible_intent_classes": eligible_classes,
+        "minimum_examples_per_intent": minimum_examples,
+        "minimum_eligible_classes": 2,
+        "minimum_class_requirements_met": eligible_classes >= 2,
+        "total_reviewed_unique_examples": sum(unique_counts.values()),
+        "total_pending_review_records": len(pending_rows),
+        "conflicting_message_groups_excluded": conflicting_messages,
+    }), 200
+
+
 @assistant_bp.get("/training/review-queue")
 @admin_required
 def training_review_queue(reviewer_id):
@@ -297,6 +383,10 @@ def training_review_queue(reviewer_id):
     status = request.args.get("status", "pending").strip().lower()
     if status not in {"pending", "reviewed", "all"}:
         return jsonify({"error": "status must be pending, reviewed, or all"}), 400
+
+    intent_filter = request.args.get("intent", "").strip().lower()
+    if intent_filter and intent_filter not in SUPPORTED_REVIEW_INTENTS:
+        return jsonify({"error": "intent is not in the supported catalogue"}), 400
 
     try:
         limit = min(max(int(request.args.get("limit", 50)), 1), 100)
@@ -309,6 +399,17 @@ def training_review_queue(reviewer_id):
         query = query.filter(AssistantTrainingLog.actual_intent.is_(None))
     elif status == "reviewed":
         query = query.filter(AssistantTrainingLog.actual_intent.is_not(None))
+
+    if intent_filter:
+        if status == "pending":
+            query = query.filter(AssistantTrainingLog.predicted_intent == intent_filter)
+        elif status == "reviewed":
+            query = query.filter(AssistantTrainingLog.actual_intent == intent_filter)
+        else:
+            query = query.filter(or_(
+                AssistantTrainingLog.actual_intent == intent_filter,
+                AssistantTrainingLog.predicted_intent == intent_filter,
+            ))
 
     total = query.count()
     records = (

@@ -62,6 +62,41 @@ class TrainingReviewRouteTests(unittest.TestCase):
         self.assertEqual(payload["intents"], sorted(SUPPORTED_REVIEW_INTENTS))
         self.assertEqual(payload["total"], len(SUPPORTED_REVIEW_INTENTS))
 
+    def test_training_readiness_lists_every_supported_intent_and_deduplicates_messages(self):
+        from datetime import datetime
+        reviewed_at = datetime.utcnow()
+        reviewed = AssistantTrainingLog(
+            user_id=None, user_message="Show my orders", predicted_intent="unknown",
+            confidence_score=0.1, model_version="rule_v4", actual_intent="show_orders",
+            reviewer_user_id=42, reviewed_at=reviewed_at,
+        )
+        duplicate = AssistantTrainingLog(
+            user_id=None, user_message="  SHOW   MY ORDERS ", predicted_intent="unknown",
+            confidence_score=0.1, model_version="rule_v4", actual_intent="show_orders",
+            reviewer_user_id=42, reviewed_at=reviewed_at,
+        )
+        db.session.add_all([reviewed, duplicate])
+        db.session.commit()
+        response = self.client.get(
+            "/api/v1/assistant/training/readiness", headers=self.headers()
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertEqual(payload["registered_intent_classes"], len(SUPPORTED_REVIEW_INTENTS))
+        self.assertEqual(len(payload["classes"]), len(SUPPORTED_REVIEW_INTENTS))
+        show_orders = next(item for item in payload["classes"] if item["intent"] == "show_orders")
+        self.assertEqual(show_orders["reviewed_unique_examples"], 1)
+        self.assertEqual(show_orders["additional_examples_needed"], 9)
+        self.assertEqual(show_orders["pending_review_records"], 1)
+
+    def test_review_queue_can_filter_by_intent(self):
+        response = self.client.get(
+            "/api/v1/assistant/training/review-queue?intent=unknown",
+            headers=self.headers(),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["total"], 1)
+
     def test_admin_can_list_pending_records(self):
         response = self.client.get(
             "/api/v1/assistant/training/review-queue",

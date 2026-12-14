@@ -397,16 +397,37 @@ jobs:
           import json
           import os
 
+          from pathlib import Path
+
+          manifest_path = Path("models/model_manifest.json")
+          if manifest_path.is_file():
+              manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+              model_id = manifest["model_id"]
+              model_classes = manifest["classes"]
+              artifact_sha256 = manifest["artifact"]["sha256"]
+          else:
+              # Backward-compatible metadata for releases built before the
+              # dynamic model manifest was introduced.
+              model_id = "ml_five_intent_v1"
+              model_classes = [
+                  "add_to_cart", "view_cart", "show_orders",
+                  "track_order", "cancel_order",
+              ]
+              artifact_sha256 = "legacy-unavailable"
+
           info = {
               "version": os.environ["IMAGE_TAG"],
               "commit": os.environ["GITHUB_SHA"],
               "branch": "main",
               "build_time_utc": os.environ["BUILD_TIME_UTC"],
               "build_time_ist": os.environ["BUILD_TIME_IST"],
+              "model_id": model_id,
+              "model_classes": model_classes,
+              "artifact_sha256": artifact_sha256,
           }
           with open("build_info.json", "w", encoding="utf-8") as output:
               json.dump(info, output, indent=2)
-              output.write("\n")
+              output.write("\\n")
           print(json.dumps(info, indent=2))
           PY
 

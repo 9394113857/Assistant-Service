@@ -68,6 +68,7 @@ jobs:
               output.write("model_class_count=" + str(len(manifest["classes"])) + "\n")
               output.write("model_accuracy=" + str(manifest["metrics"]["accuracy"]) + "\n")
               output.write("model_macro_f1=" + str(manifest["metrics"]["macro_f1"]) + "\n")
+              output.write("model_per_class_metrics=" + json.dumps(manifest["metrics"]["per_class"], sort_keys=True) + "\\n")
               output.write("model_sha256=" + digest + "\n")
               output.write("training_run_id=" + str(manifest.get("training_run_id", "unknown")) + "\n")
               output.write("training_commit=" + str(manifest.get("training_commit", "unknown")) + "\n")
@@ -98,6 +99,7 @@ jobs:
             Classes: ${{ steps.model.outputs.model_classes }}
             Accuracy: ${{ steps.model.outputs.model_accuracy }}
             Macro F1: ${{ steps.model.outputs.model_macro_f1 }}
+            Per-class precision/recall/F1/support: ${{ steps.model.outputs.model_per_class_metrics }}
             Artifact SHA-256: ${{ steps.model.outputs.model_sha256 }}
             Training run ID: ${{ steps.model.outputs.training_run_id }}
             Training commit: ${{ steps.model.outputs.training_commit }}

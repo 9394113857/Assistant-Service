@@ -316,6 +316,7 @@ jobs:
       && startsWith(github.head_ref, 'ml-model/')
       && needs.ci.result == 'success'
       && needs.model-artifact-validation.result == 'success'
+      && needs.model-artifact-validation.result == 'success'
     permissions:
       contents: write
       pull-requests: write
@@ -371,6 +372,7 @@ jobs:
     # Docker must wait for CI to finish successfully.
     needs:
       - ci
+      - model-artifact-validation
 
     # Only version tags trigger a Docker release.
     # Branch pushes, pull requests, and manual branch runs skip it.

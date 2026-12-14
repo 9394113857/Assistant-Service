@@ -27,10 +27,12 @@ def manifest_for(classes, digest):
         "training_repository": "9394113857/assistant-ml-pipeline",
         "training_commit": "a" * 40,
         "classes": list(classes),
+        "trained_class_count": len(classes),
         "class_counts": {name: 12 for name in classes},
         "metrics": {
             "accuracy": 0.82,
             "macro_f1": 0.78,
+            "class_imbalance_ratio": 1.5,
             "per_class": {
                 name: {"precision": 0.8, "recall": 0.75, "f1": 0.77, "support": 3}
                 for name in classes

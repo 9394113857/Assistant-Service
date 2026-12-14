@@ -548,11 +548,11 @@ jobs:
                   check=True, capture_output=True, text=True,
               )
               pull_requests = json.loads(result.stdout)
-              prefix = f"ml-model/{model_id}"
+              expected_branch = f"ml-model/{model_id}"
               matches = [
                   pr for pr in pull_requests
                   if pr.get("merged_at")
-                  and pr.get("head", {}).get("ref", "").startswith(prefix)
+                  and pr.get("head", {}).get("ref", "") == expected_branch
               ]
               matches.sort(key=lambda pr: pr.get("merged_at", ""), reverse=True)
               if len(matches) != 1:

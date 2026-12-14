@@ -184,7 +184,10 @@ jobs:
                   [.jobs[] | select(.name == "🧪 Assistant Service CI")][0].conclusion // "missing"
                 ')
                 CANDIDATE_DOCKER=$(printf '%s' "$CANDIDATE_JOBS" | jq -r '
-                  [.jobs[] | select(.name == "🐳 Docker Build and Push")][0].conclusion // "missing"
+                  [.jobs[] | select(.name == "🐳 Docker Release")][0].conclusion // "missing"
+                ')
+                CANDIDATE_MODEL_VALIDATION=$(printf '%s' "$CANDIDATE_JOBS" | jq -r '
+                  [.jobs[] | select(.name == "🧾 Model Artifact Validation")][0].conclusion // "missing"
                 ')
 
                 # A branch push can share a v* name with an actual tag.
@@ -197,9 +200,10 @@ jobs:
                 # back to an older release if this release did not pass.
                 if [ "$CANDIDATE_CONCLUSION" != "success" ] ||
                    [ "$CANDIDATE_CI" != "success" ] ||
-                   [ "$CANDIDATE_DOCKER" != "success" ]; then
+                   [ "$CANDIDATE_DOCKER" != "success" ] ||
+                   [ "$CANDIDATE_MODEL_VALIDATION" != "success" ]; then
                   echo "❌ Newest actual version-tag run did not complete both required jobs successfully."
-                  echo "Run: $CANDIDATE_ID | CI: $CANDIDATE_CI | Docker: $CANDIDATE_DOCKER | Overall: $CANDIDATE_CONCLUSION"
+                  echo "Run: $CANDIDATE_ID | CI: $CANDIDATE_CI | Model validation: $CANDIDATE_MODEL_VALIDATION | Docker: $CANDIDATE_DOCKER | Overall: $CANDIDATE_CONCLUSION"
                   exit 1
                 fi
 
@@ -266,15 +270,19 @@ jobs:
             [.jobs[] | select(.name == "🧪 Assistant Service CI")][0].conclusion // "missing"
           ')
           DOCKER_RESULT=$(printf '%s' "$JOBS_RESPONSE" | jq -r '
-            [.jobs[] | select(.name == "🐳 Docker Build and Push")][0].conclusion // "missing"
+            [.jobs[] | select(.name == "🐳 Docker Release")][0].conclusion // "missing"
+          ')
+          MODEL_VALIDATION_RESULT=$(printf '%s' "$JOBS_RESPONSE" | jq -r '
+            [.jobs[] | select(.name == "🧾 Model Artifact Validation")][0].conclusion // "missing"
           ')
 
           echo "Release tag: $RELEASE_TAG"
           echo "Release commit: $RELEASE_SHA"
           echo "CI validation result: $CI_RESULT"
+          echo "Model artifact validation result: $MODEL_VALIDATION_RESULT"
           echo "Docker release result: $DOCKER_RESULT"
 
-          if [ "$CI_RESULT" != "success" ] || [ "$DOCKER_RESULT" != "success" ]; then
+          if [ "$CI_RESULT" != "success" ] || [ "$MODEL_VALIDATION_RESULT" != "success" ] || [ "$DOCKER_RESULT" != "success" ]; then
             echo "❌ Both CI validation and Docker Build/Push must succeed."
             exit 1
           fi

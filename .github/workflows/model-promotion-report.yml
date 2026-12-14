@@ -41,7 +41,7 @@ jobs:
           )
           if [ "${#files[@]}" -ne 2 ] ||
              ! printf '%s\n' "${files[@]}" | grep -Fxq "models/assistant_intent_model.pkl" ||
-             ! printf '%s\\n' "${files[@]}" | grep -Fxq "models/model_manifest.json"; then
+             ! printf '%s\n' "${files[@]}" | grep -Fxq "models/model_manifest.json"; then
             echo "::error::Merged promotion PR did not contain exactly the approved model files."
             exit 1
           fi
@@ -63,14 +63,14 @@ jobs:
           if not manifest.get("model_id"):
               raise SystemExit("Merged model identity is missing.")
           with open("model_report.env", "w", encoding="utf-8") as output:
-              output.write("MODEL_ID=" + manifest["model_id"] + "\\n")
-              output.write("MODEL_CLASSES=" + ", ".join(manifest["classes"]) + "\\n")
-              output.write("MODEL_CLASS_COUNT=" + str(len(manifest["classes"])) + "\\n")
-              output.write("MODEL_ACCURACY=" + str(manifest["metrics"]["accuracy"]) + "\\n")
-              output.write("MODEL_MACRO_F1=" + str(manifest["metrics"]["macro_f1"]) + "\\n")
-              output.write("MODEL_SHA256=" + digest + "\\n")
-              output.write("TRAINING_RUN_ID=" + str(manifest.get("training_run_id", "unknown")) + "\\n")
-              output.write("TRAINING_COMMIT=" + str(manifest.get("training_commit", "unknown")) + "\\n")
+              output.write("model_id=" + manifest["model_id"] + "\n")
+              output.write("model_classes=" + ", ".join(manifest["classes"]) + "\n")
+              output.write("model_class_count=" + str(len(manifest["classes"])) + "\n")
+              output.write("model_accuracy=" + str(manifest["metrics"]["accuracy"]) + "\n")
+              output.write("model_macro_f1=" + str(manifest["metrics"]["macro_f1"]) + "\n")
+              output.write("model_sha256=" + digest + "\n")
+              output.write("training_run_id=" + str(manifest.get("training_run_id", "unknown")) + "\n")
+              output.write("training_commit=" + str(manifest.get("training_commit", "unknown")) + "\n")
           PY
           cat model_report.env >> "$GITHUB_OUTPUT"
           echo "Merged model manifest and artifact hash verified."

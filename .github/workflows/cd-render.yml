@@ -673,8 +673,28 @@ jobs:
       # --------------------------------------------------------
       # STEP 8: DEPLOYMENT SUCCESS EMAIL
       # --------------------------------------------------------
+      - name: 🛡️ Prevent duplicate deployment emails
+        id: email_guard
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_RUN_ID: ${{ env.CI_RUN_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARTIFACT_NAME="assistant-service-deploy-email-sent-$CI_RUN_ID"
+          EXISTING=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+            --jq "[.artifacts[] | select(.name == \"$ARTIFACT_NAME\" and .expired == false)] | length")
+          if [ "$EXISTING" -gt 0 ]; then
+            echo "send_email=false" >> "$GITHUB_OUTPUT"
+            echo "Deployment report for CI run $CI_RUN_ID was already sent; duplicate suppressed."
+          else
+            echo "send_email=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: 📧 Deployment Success Email
-        if: success()
+        id: success_email
+        if: success() && steps.email_guard.outputs.send_email == 'true'
         uses: dawidd6/action-send-mail@v3
         with:
           server_address: smtp.gmail.com
@@ -732,7 +752,8 @@ jobs:
       # STEP 10: DEPLOYMENT FAILURE EMAIL
       # --------------------------------------------------------
       - name: 📧 Deployment Failure Email
-        if: failure()
+        id: failure_email
+        if: failure() && steps.email_guard.outputs.send_email == 'true'
         uses: dawidd6/action-send-mail@v3
         with:
           server_address: smtp.gmail.com
@@ -762,6 +783,20 @@ jobs:
 
       # STEP 11: FINAL DEPLOYMENT FAILURE LOG
       # --------------------------------------------------------
+      - name: 🧾 Record deployment email sent
+        if: always() && steps.email_guard.outputs.send_email == 'true' && (steps.success_email.outcome == 'success' || steps.failure_email.outcome == 'success')
+        run: |
+          printf 'Deployment report sent for CI run %s\\n' "${{ env.CI_RUN_ID }}" > deployment-email-sent.txt
+
+      - name: 📦 Archive deployment email idempotency marker
+        if: always() && steps.email_guard.outputs.send_email == 'true' && (steps.success_email.outcome == 'success' || steps.failure_email.outcome == 'success')
+        uses: actions/upload-artifact@v4
+        with:
+          name: assistant-service-deploy-email-sent-${{ env.CI_RUN_ID }}
+          path: deployment-email-sent.txt
+          if-no-files-found: error
+          retention-days: 90
+
       - name: ❌ Deployment Failed
         if: failure()
         run: |

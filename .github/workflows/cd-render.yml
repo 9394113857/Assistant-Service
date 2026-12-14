@@ -576,6 +576,8 @@ jobs:
           LIVE_VERSION=""
           LIVE_MODEL_ID=""
           LIVE_MODEL_SHA=""
+          LIVE_MODEL_PR_URL=""
+          LIVE_MODEL_MERGE_COMMIT=""
           MODEL_LOADED="false"
           EXPECTED_MODEL_ID="$MODEL_ID"
 
@@ -593,6 +595,8 @@ jobs:
             LIVE_VERSION=$(jq -r '.build.version // empty' /tmp/assistant-health.json 2>/dev/null || true)
             LIVE_MODEL_ID=$(jq -r '.build.model_id // empty' /tmp/assistant-health.json 2>/dev/null || true)
             LIVE_MODEL_SHA=$(jq -r '.build.artifact_sha256 // empty' /tmp/assistant-health.json 2>/dev/null || true)
+            LIVE_MODEL_PR_URL=$(jq -r '.build.model_promotion_pr_url // empty' /tmp/assistant-health.json 2>/dev/null || true)
+            LIVE_MODEL_MERGE_COMMIT=$(jq -r '.build.model_promotion_merge_commit // empty' /tmp/assistant-health.json 2>/dev/null || true)
             MODEL_LOADED=$(jq -r '.build.model_loaded // false' /tmp/assistant-health.json 2>/dev/null || true)
           fi
 
@@ -602,6 +606,8 @@ jobs:
             echo "LIVE_VERSION=${LIVE_VERSION:-unknown}"
             echo "LIVE_MODEL_ID=${LIVE_MODEL_ID:-unknown}"
             echo "LIVE_MODEL_SHA=${LIVE_MODEL_SHA:-unknown}"
+            echo "LIVE_MODEL_PR_URL=${LIVE_MODEL_PR_URL:-unavailable}"
+            echo "LIVE_MODEL_MERGE_COMMIT=${LIVE_MODEL_MERGE_COMMIT:-unavailable}"
             echo "MODEL_LOADED=${MODEL_LOADED:-false}"
           } >> "$GITHUB_ENV"
 
@@ -648,6 +654,8 @@ jobs:
             Live Model ID: ${{ env.LIVE_MODEL_ID }}
             Expected Artifact SHA-256: ${{ env.ARTIFACT_SHA256 }}
             Live Artifact SHA-256: ${{ env.LIVE_MODEL_SHA }}
+            Model Promotion PR: ${{ env.LIVE_MODEL_PR_URL }}
+            Model Promotion Merge Commit: ${{ env.LIVE_MODEL_MERGE_COMMIT }}
             Model Loaded: ${{ env.MODEL_LOADED }}
             Branch: ${{ env.BRANCH }}
             Trigger: ${{ env.DEPLOY_TRIGGER }}

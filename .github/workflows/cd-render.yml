@@ -69,12 +69,6 @@ on:
     types:
       - completed
 
-  # 2. Daily deployment at 06:00 IST (00:30 UTC).
-  schedule:
-    - cron: "30 0 * * *"
-
-  # 3. Allow an authorized user to start CD manually.
-  workflow_dispatch:
 
 
 # ============================================================
@@ -100,22 +94,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
-    # Permit only the three requested paths:
-    # - successful version-tag CI completion
-    # - daily schedule
-    # - manual dispatch from main
+    # Only a successful version-tag CI + Docker release may trigger normal CD.
+    # Explicit historical deploys and rollbacks use deploy-release.yml.
     if: >-
-      (
-        github.event_name == 'workflow_run' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'push' &&
-        startsWith(github.event.workflow_run.head_branch, 'v')
-      ) ||
-      github.event_name == 'schedule' ||
-      (
-        github.event_name == 'workflow_dispatch' &&
-        github.ref == 'refs/heads/main'
-      )
+      github.event_name == 'workflow_run'
+      && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.event == 'push'
+      && startsWith(github.event.workflow_run.head_branch, 'v')
 
     steps:
       # --------------------------------------------------------
@@ -427,7 +412,7 @@ jobs:
           echo "Commit: $COMMIT"
           echo "Branch: $BRANCH"
           echo "Trigger: $TRIGGER"
-          echo "Docker image expected by Render: assistant-service:latest"
+          echo "Exact Docker image selected for Render: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/assistant-service:$VERSION"
           echo "Verified CI run: $CI_RUN_ID"
           echo "Triggered by: $ACTOR"
           echo "UTC: $DEPLOY_TIME_UTC"
@@ -437,47 +422,53 @@ jobs:
       # --------------------------------------------------------
       # STEP 4: TRIGGER RENDER DEPLOYMENT
       # --------------------------------------------------------
-      - name: 🚀 Trigger Render Deployment
+      - name: 🚀 Trigger Exact Versioned Image Deployment
         env:
-          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          VERSION: ${{ env.VERSION }}
         shell: bash
         run: |
           set -euo pipefail
+          for key in RENDER_API_KEY RENDER_SERVICE_ID DOCKERHUB_USERNAME VERSION; do
+            if [ -z "${!key:-}" ]; then
+              echo "::error::$key secret or release value is missing."
+              exit 1
+            fi
+          done
 
-          if [ -z "${RENDER_DEPLOY_HOOK:-}" ]; then
-            echo "❌ RENDER_DEPLOY_HOOK secret is missing."
-            exit 1
-          fi
-
-          echo "🚀 Triggering Assistant Service deployment..."
-
-          HTTP_STATUS=$(curl \
-            --silent \
-            --show-error \
+          IMAGE_URL="docker.io/${DOCKERHUB_USERNAME}/assistant-service:${VERSION}"
+          REQUEST_BODY=$(jq -n --arg imageUrl "$IMAGE_URL" '{imageUrl:$imageUrl,clearCache:"do_not_clear"}')
+          HTTP_STATUS=$(curl --silent --show-error \
             --output /tmp/render_response.json \
             --write-out "%{http_code}" \
             --request POST \
+            --header "Authorization: Bearer $RENDER_API_KEY" \
+            --header "Accept: application/json" \
+            --header "Content-Type: application/json" \
+            --data "$REQUEST_BODY" \
             --max-time 30 \
-            "$RENDER_DEPLOY_HOOK")
+            "https://api.render.com/v1/services/$RENDER_SERVICE_ID/deploys")
 
-          echo "Render HTTP status: $HTTP_STATUS"
-          cat /tmp/render_response.json || true
-
-          if [ "$HTTP_STATUS" != "200" ]; then
-            echo "❌ Render did not return a trackable deployment ID (HTTP $HTTP_STATUS)."
-            echo "A 202 response means another deployment is already in progress or queued."
-            echo "CD will stop safely rather than guessing which deployment to monitor."
+          echo "Render API HTTP status: $HTTP_STATUS"
+          if [ "$HTTP_STATUS" != "201" ] && [ "$HTTP_STATUS" != "202" ]; then
+            echo "❌ Render did not accept the exact versioned image deployment."
+            cat /tmp/render_response.json || true
             exit 1
           fi
 
-          DEPLOY_ID=$(jq -r '.deploy.id // empty' /tmp/render_response.json)
+          DEPLOY_ID=$(jq -r '.id // empty' /tmp/render_response.json)
           if [ -z "$DEPLOY_ID" ]; then
-            echo "❌ Render accepted the request but did not return deploy.id."
+            echo "❌ Render response did not contain a deployment ID."
+            cat /tmp/render_response.json
             exit 1
           fi
 
           echo "RENDER_DEPLOY_ID=$DEPLOY_ID" >> "$GITHUB_ENV"
-          echo "✅ Render deployment accepted. Deploy ID: $DEPLOY_ID"
+          echo "RENDER_IMAGE_URL=$IMAGE_URL" >> "$GITHUB_ENV"
+          echo "✅ Exact release image deployment accepted: $IMAGE_URL"
+          echo "Render deployment ID: $DEPLOY_ID"
 
       # --------------------------------------------------------
       # STEP 5: WAIT FOR THE EXACT RENDER DEPLOYMENT TO GO LIVE
@@ -595,6 +586,8 @@ jobs:
           EXPECTED_COMMIT="$COMMIT"
           LIVE_COMMIT=""
           LIVE_VERSION=""
+          LIVE_MODEL_ID=""
+          EXPECTED_MODEL_ID="$MODEL_ID"
 
           echo "Checking application exactly once: $HEALTH_URL"
           echo "Expected deployed commit: $EXPECTED_COMMIT"
@@ -608,15 +601,19 @@ jobs:
             cat /tmp/assistant-health.json
             LIVE_COMMIT=$(jq -r '.build.commit // empty' /tmp/assistant-health.json 2>/dev/null || true)
             LIVE_VERSION=$(jq -r '.build.version // empty' /tmp/assistant-health.json 2>/dev/null || true)
+            LIVE_MODEL_ID=$(jq -r '.build.model_id // empty' /tmp/assistant-health.json 2>/dev/null || true)
+            MODEL_LOADED=$(jq -r '.build.model_loaded // false' /tmp/assistant-health.json 2>/dev/null || true)
           fi
 
           {
             echo "HEALTH_HTTP_CODE=$HTTP_CODE"
             echo "LIVE_COMMIT=${LIVE_COMMIT:-unknown}"
             echo "LIVE_VERSION=${LIVE_VERSION:-unknown}"
+            echo "LIVE_MODEL_ID=${LIVE_MODEL_ID:-unknown}"
+            echo "MODEL_LOADED=${MODEL_LOADED:-false}"
           } >> "$GITHUB_ENV"
 
-          if [ "$HTTP_CODE" = "200" ] && [ "$LIVE_COMMIT" = "$EXPECTED_COMMIT" ]; then
+          if [ "$HTTP_CODE" = "200" ] && [ "$LIVE_COMMIT" = "$EXPECTED_COMMIT" ] && [ "$LIVE_MODEL_ID" = "$EXPECTED_MODEL_ID" ] && [ "$MODEL_LOADED" = "true" ]; then
             echo "DEPLOY_STATUS=SUCCESS" >> "$GITHUB_ENV"
             echo "🟢 Service is UP and serving the expected commit."
             exit 0
@@ -626,7 +623,7 @@ jobs:
           if [ "$HTTP_CODE" != "200" ]; then
             echo "🔴 The single health check returned HTTP $HTTP_CODE."
           else
-            echo "🔴 Live commit mismatch: live=${LIVE_COMMIT:-metadata-missing}, expected=$EXPECTED_COMMIT"
+            echo "🔴 Live verification mismatch: commit=${LIVE_COMMIT:-missing}/$EXPECTED_COMMIT model=${LIVE_MODEL_ID:-missing}/$EXPECTED_MODEL_ID loaded=${MODEL_LOADED:-false}"
           fi
           exit 1
 
@@ -655,6 +652,9 @@ jobs:
             Live Version: ${{ env.LIVE_VERSION }}
             Expected Commit: ${{ env.COMMIT }}
             Live Commit: ${{ env.LIVE_COMMIT }}
+            Expected Model ID: ${{ env.MODEL_ID }}
+            Live Model ID: ${{ env.LIVE_MODEL_ID }}
+            Model Loaded: ${{ env.MODEL_LOADED }}
             Branch: ${{ env.BRANCH }}
             Trigger: ${{ env.DEPLOY_TRIGGER }}
             Triggered By: ${{ github.actor }}

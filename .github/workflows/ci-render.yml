@@ -330,7 +330,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$PR_HEAD_BRANCH" != ml-model/* ]] ||
+          if [[ "$PR_HEAD_BRANCH" != ml-model/model-* ]] ||
              [[ "$PR_TITLE" != "🧠 Promote Assistant ML model "* ]]; then
             echo "::notice::PR does not match the trusted model-promotion identity; auto-merge not requested."
             exit 0

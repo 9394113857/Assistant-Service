@@ -505,8 +505,8 @@ jobs:
       # --------------------------------------------------------
       # STEP 3: BUILD THE VERSIONED DOCKER IMAGE
       # --------------------------------------------------------
-      # Build the immutable version tag; publish latest only after
-      # the exact version tag has been pushed successfully.
+      # Build and publish one immutable version tag. The deployment uses
+      # the resolved image digest, never a mutable latest tag.
       - name: 🔐 Docker Hub Login
         uses: docker/login-action@v3
         with:
@@ -558,6 +558,7 @@ jobs:
             echo "::error::Published image revision does not match the tagged Git commit."
             exit 1
           fi
+          export IMAGE_DIGEST_URL
           echo "IMAGE_DIGEST_URL=$IMAGE_DIGEST_URL" >> "$GITHUB_ENV"
           echo "image_digest_url=$IMAGE_DIGEST_URL" >> "$GITHUB_OUTPUT"
           python - <<'PY'

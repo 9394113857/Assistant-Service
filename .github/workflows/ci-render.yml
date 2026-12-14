@@ -507,55 +507,82 @@ jobs:
       # --------------------------------------------------------
       # Build the immutable version tag; publish latest only after
       # the exact version tag has been pushed successfully.
-      - name: 🏗️ Build Docker Image
-        run: |
-          docker build -t "$DOCKER_IMAGE:$IMAGE_TAG" .
-          echo "✅ Docker image built successfully"
-
-      # --------------------------------------------------------
-      # STEP 4: VERIFY THE BUILT IMAGE
-      # --------------------------------------------------------
-      - name: 🔍 Verify Docker Image
-        run: |
-          docker image inspect "$DOCKER_IMAGE:$IMAGE_TAG"
-          echo "✅ Docker image verified: $DOCKER_IMAGE:$IMAGE_TAG"
-
-      # --------------------------------------------------------
-      # STEP 5: LOGIN TO DOCKER HUB
-      # --------------------------------------------------------
       - name: 🔐 Docker Hub Login
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      # --------------------------------------------------------
-      # STEP 6: PUSH THE EXACT VERSION TAG
-      # --------------------------------------------------------
-      # Example: Git tag v1.0.5 publishes both:
-      # assistant-service:v1.0.5 (immutable release reference)
-      # assistant-service:latest (Render deployment reference)
-      - name: 📤 Push Version Image
+      - name: 🔒 Verify version image tag is immutable
+        shell: bash
         run: |
+          set -euo pipefail
+          if docker manifest inspect "$DOCKER_IMAGE:$IMAGE_TAG" >/dev/null 2>&1; then
+            docker pull "$DOCKER_IMAGE:$IMAGE_TAG"
+            EXISTING_REVISION=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$DOCKER_IMAGE:$IMAGE_TAG")
+            if [ "$EXISTING_REVISION" != "$GITHUB_SHA" ]; then
+              echo "::error::Docker release tag already exists with a different or missing source commit label. Refusing to overwrite."
+              exit 1
+            fi
+            echo "Existing version image belongs to this exact commit; safe idempotent reuse."
+            echo "IMAGE_ALREADY_PUBLISHED=true" >> "$GITHUB_ENV"
+          else
+            echo "IMAGE_ALREADY_PUBLISHED=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: 🏗️ Build and publish immutable version image
+        if: env.IMAGE_ALREADY_PUBLISHED != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$IMAGE_TAG" \
+            -t "$DOCKER_IMAGE:$IMAGE_TAG" .
           docker push "$DOCKER_IMAGE:$IMAGE_TAG"
-          echo "✅ Published version: $DOCKER_IMAGE:$IMAGE_TAG"
+          echo "Published immutable image $DOCKER_IMAGE:$IMAGE_TAG"
 
-      # --------------------------------------------------------
-      # STEP 7: UPDATE THE MOVING LATEST TAG
-      # --------------------------------------------------------
-      # Render's image-backed deploy hook redeploys the image
-      # reference configured in the Render service. Keep that
-      # reference set to assistant-service:latest.
-      # Publish latest only after the versioned image push succeeds.
-      - name: 🏷️ Tag And Push Latest Image
+      - name: 🔎 Capture exact image digest and release provenance
+        id: image
+        shell: bash
         run: |
-          docker tag "$DOCKER_IMAGE:$IMAGE_TAG" "$DOCKER_IMAGE:latest"
-          docker push "$DOCKER_IMAGE:latest"
-          echo "✅ Updated deployment image: $DOCKER_IMAGE:latest"
+          set -euo pipefail
+          docker pull "$DOCKER_IMAGE:$IMAGE_TAG"
+          IMAGE_DIGEST_URL=$(docker image inspect --format '{{ index .RepoDigests 0 }}' "$DOCKER_IMAGE:$IMAGE_TAG")
+          if [[ ! "$IMAGE_DIGEST_URL" =~ @sha256:[a-f0-9]{64}$ ]]; then
+            echo "::error::Docker Hub did not return a valid immutable image digest."
+            exit 1
+          fi
+          IMAGE_REVISION=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$DOCKER_IMAGE:$IMAGE_TAG")
+          if [ "$IMAGE_REVISION" != "$GITHUB_SHA" ]; then
+            echo "::error::Published image revision does not match the tagged Git commit."
+            exit 1
+          fi
+          echo "IMAGE_DIGEST_URL=$IMAGE_DIGEST_URL" >> "$GITHUB_ENV"
+          echo "image_digest_url=$IMAGE_DIGEST_URL" >> "$GITHUB_OUTPUT"
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          build = json.loads(Path("build_info.json").read_text(encoding="utf-8"))
+          build["image_ref"] = os.environ["DOCKER_IMAGE"]
+          build["image_digest_url"] = os.environ["IMAGE_DIGEST_URL"]
+          build["release_tag"] = os.environ["IMAGE_TAG"]
+          build["release_commit"] = os.environ["GITHUB_SHA"]
+          Path("release-image-manifest.json").write_text(
+              json.dumps(build, indent=2) + "\n", encoding="utf-8"
+          )
+          print(json.dumps(build, indent=2))
+          PY
 
-      # --------------------------------------------------------
-      # STEP 9: FINAL DOCKER RELEASE SUCCESS LOG
-      # --------------------------------------------------------
+      - name: 📦 Archive immutable release image manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: assistant-service-release-${{ env.IMAGE_TAG }}-manifest
+          path: release-image-manifest.json
+          if-no-files-found: error
+          retention-days: 90
+
       - name: 🎉 Docker Release Completed
         if: success()
         run: |
@@ -564,11 +591,11 @@ jobs:
           echo "======================================"
           echo "Version: $IMAGE_TAG"
           echo "Published Version Image: $DOCKER_IMAGE:$IMAGE_TAG"
-          echo "Published Deployment Image: $DOCKER_IMAGE:latest"
+          echo "Immutable Image Digest: $IMAGE_DIGEST_URL"
           echo "Build metadata: build_info.json included in image"
           echo "Docker Build: SUCCESS"
           echo "Version Push: SUCCESS"
-          echo "Latest Push: SUCCESS"
+          echo "Immutable Digest Manifest: SUCCESS"
           echo "Release Status: SUCCESS"
           echo "======================================"
 

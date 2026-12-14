@@ -88,6 +88,10 @@ def _validate_dynamic_manifest(candidate, manifest_path):
     for field in ("trained_at_utc", "training_run_id", "training_repository", "training_commit"):
         if not manifest.get(field):
             raise ValueError(f"Model provenance field {field} is missing.")
+    if manifest.get("training_repository") != "9394113857/assistant-ml-pipeline":
+        raise ValueError("Model artifact was not produced by the trusted assistant-ml-pipeline repository.")
+    if not re.fullmatch(r"[a-f0-9]{40}", str(manifest.get("training_commit", ""))):
+        raise ValueError("Training source commit is not a full Git commit SHA.")
 
     return candidate_id
 

@@ -48,6 +48,20 @@ class TrainingReviewRouteTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 403)
 
+    def test_review_intent_catalogue_requires_authentication(self):
+        response = self.client.get("/api/v1/assistant/training/review-intents")
+        self.assertEqual(response.status_code, 401)
+
+    def test_admin_can_read_trusted_review_intent_catalogue(self):
+        response = self.client.get(
+            "/api/v1/assistant/training/review-intents",
+            headers=self.headers(),
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertEqual(payload["intents"], sorted(SUPPORTED_REVIEW_INTENTS))
+        self.assertEqual(payload["total"], len(SUPPORTED_REVIEW_INTENTS))
+
     def test_admin_can_list_pending_records(self):
         response = self.client.get(
             "/api/v1/assistant/training/review-queue",

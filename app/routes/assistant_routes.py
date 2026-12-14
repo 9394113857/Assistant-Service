@@ -280,6 +280,16 @@ def chat():
     return jsonify(result)
 
 
+@assistant_bp.get("/training/review-intents")
+@admin_required
+def training_review_intents(reviewer_id):
+    """Return the trusted intent catalogue to authenticated administrators."""
+    return jsonify({
+        "intents": sorted(SUPPORTED_REVIEW_INTENTS),
+        "total": len(SUPPORTED_REVIEW_INTENTS),
+    }), 200
+
+
 @assistant_bp.get("/training/review-queue")
 @admin_required
 def training_review_queue(reviewer_id):

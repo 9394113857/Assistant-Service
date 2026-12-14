@@ -676,6 +676,7 @@ jobs:
       - name: 🛡️ Prevent duplicate deployment emails
         id: email_guard
         if: always()
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           CI_RUN_ID: ${{ env.CI_RUN_ID }}

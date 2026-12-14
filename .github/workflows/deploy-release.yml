@@ -194,11 +194,34 @@ jobs:
               ;;
           esac
 
+          CURRENT_LIVE_COMMIT="unavailable"
+          if [ "$OPERATION" = "rollback" ]; then
+            HEALTH_CODE=$(curl --silent --show-error --output /tmp/current-live.json --write-out "%{http_code}" --max-time 20 "https://assistant-service-g24j.onrender.com/" || true)
+            if [ "$HEALTH_CODE" != "200" ]; then
+              echo "::error::Cannot verify current production commit; refusing an unverified rollback."
+              exit 1
+            fi
+            CURRENT_LIVE_COMMIT=$(jq -r '.build.commit // empty' /tmp/current-live.json)
+            if [ -z "$CURRENT_LIVE_COMMIT" ] || [ "$CURRENT_LIVE_COMMIT" = "$COMMIT" ]; then
+              echo "::error::Rollback target is missing or already live."
+              exit 1
+            fi
+            git cat-file -e "$CURRENT_LIVE_COMMIT^{commit}" || {
+              echo "::error::Current production commit is not present in repository history."
+              exit 1
+            }
+            git merge-base --is-ancestor "$COMMIT" "$CURRENT_LIVE_COMMIT" || {
+              echo "::error::Rollback target must be an ancestor of the currently deployed commit."
+              exit 1
+            }
+          fi
+
           echo "operation=$OPERATION" >> "$GITHUB_OUTPUT"
           echo "target_type=$TARGET_TYPE" >> "$GITHUB_OUTPUT"
           echo "target_value=$TARGET_VALUE" >> "$GITHUB_OUTPUT"
           echo "release_tag=$TARGET_TAG" >> "$GITHUB_OUTPUT"
           echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
+          echo "current_live_commit=$CURRENT_LIVE_COMMIT" >> "$GITHUB_OUTPUT"
           echo "model_id=$MODEL_ID" >> "$GITHUB_OUTPUT"
           echo "model_sha256=$MODEL_SHA" >> "$GITHUB_OUTPUT"
           echo "image_tag=$IMAGE_TAG" >> "$GITHUB_OUTPUT"

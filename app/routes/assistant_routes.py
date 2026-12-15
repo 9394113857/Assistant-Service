@@ -1,4 +1,5 @@
 import os
+import uuid
 from urllib.parse import urlsplit, urlunsplit
 
 import requests
@@ -241,6 +242,13 @@ def database_identity_diagnostic(reviewer_id):
 def chat():
     data = request.get_json(silent=True) or {}
     message = data.get("message")
+    conversation_id = data.get("conversation_id")
+    if conversation_id is not None and (
+        not isinstance(conversation_id, str) or not conversation_id.strip()
+        or len(conversation_id) > 80
+    ):
+        return jsonify({"error": "conversation_id must be a non-empty string up to 80 characters"}), 400
+    conversation_id = conversation_id.strip() if isinstance(conversation_id, str) else str(uuid.uuid4())
 
     if not isinstance(message, str) or not message.strip():
         return jsonify({"error": "message is required"}), 400
@@ -277,7 +285,9 @@ def chat():
                 "code": "SESSION_EXPIRED",
             }), 401
 
-    result = process_user_message(user_id, message)
+    conversation_key = f"user:{user_id}:{conversation_id}" if user_id is not None else f"guest:{conversation_id}"
+    result = process_user_message(user_id, message, conversation_key=conversation_key)
+    result["conversation_id"] = conversation_id
     return jsonify(result)
 
 

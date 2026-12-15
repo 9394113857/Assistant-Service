@@ -10,7 +10,7 @@ from collections import OrderedDict
 _MAX_CONVERSATIONS = 500
 _contexts = OrderedDict()
 _NAME_PATTERN = re.compile(
-    r"^\\s*(?:my name is|i am|i'm|call me)\\s+([A-Za-z][A-Za-z .'-]{0,39})[.! ]*?$",
+    r"^\s*(?:my name is|i am|i'm|call me)\s+([A-Za-z][A-Za-z .'-]{0,39})[.! ]*?$",
     re.IGNORECASE,
 )
 

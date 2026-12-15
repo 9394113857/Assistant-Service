@@ -53,6 +53,22 @@ def process_user_message(user_id, message, conversation_key=None):
             "detection_source": "rule",
         }
 
+    # Keep small-talk context process-local. In particular, do not write guest
+    # names into the shared legacy guest chat-session row.
+    from app.services.conversation_context import handle_small_talk
+
+    small_talk_reply = handle_small_talk(message, conversation_key)
+    if small_talk_reply:
+        return {
+            "response": small_talk_reply,
+            "intent": "small_talk",
+            "confidence": 1.0,
+            "model_version": "local_conversation_v1",
+            "detection_source": "local",
+            "products": [],
+            "related_products": [],
+        }
+
     session = (
         ChatSession.query
         .filter_by(user_id=user_id)
@@ -83,27 +99,6 @@ def process_user_message(user_id, message, conversation_key=None):
         message=message,
     ))
     db.session.commit()
-
-    # Handle lightweight conversational turns locally; no paid LLM/API call.
-    from app.services.conversation_context import handle_small_talk
-
-    small_talk_reply = handle_small_talk(message, conversation_key)
-    if small_talk_reply:
-        db.session.add(ChatMessage(
-            session_id=session.id,
-            role="assistant",
-            message=small_talk_reply,
-        ))
-        db.session.commit()
-        return {
-            "response": small_talk_reply,
-            "intent": "small_talk",
-            "confidence": 1.0,
-            "model_version": "local_conversation_v1",
-            "detection_source": "local",
-            "products": [],
-            "related_products": [],
-        }
 
     resolved_message = resolve_followup(message, conversation_context)
     intent, confidence_score, model_version, detection_source = detect_intent_with_source(resolved_message)

@@ -1,8 +1,11 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
+from flask import Flask
+
 from app.services.assistant_orchestrator import (
     GUEST_TOKEN_PATTERN,
+    _resolve_guest_token,
     hash_guest_token,
     process_user_message,
 )
@@ -50,6 +53,16 @@ class GuestChatSessionIsolationTests(unittest.TestCase):
         self.assertTrue(GUEST_TOKEN_PATTERN.fullmatch("A_b-9" * 9))
         self.assertFalse(GUEST_TOKEN_PATTERN.fullmatch("short"))
         self.assertFalse(GUEST_TOKEN_PATTERN.fullmatch("token with spaces"))
+
+    def test_guest_token_is_read_from_chat_request_body(self):
+        token = "browser-token-" + "z" * 32
+        app = Flask(__name__)
+        with app.test_request_context(
+            "/api/v1/assistant/chat",
+            method="POST",
+            json={"message": "Hello", "guest_token": token},
+        ):
+            self.assertEqual(_resolve_guest_token(None), token)
 
     def test_authenticated_sessions_do_not_use_guest_token_hash(self):
         with (

@@ -24,14 +24,16 @@ class AssistantChatIdentityTests(unittest.TestCase):
             "intent": "greeting",
             "confidence": 0.96,
             "model_version": "rule_v4",
+            "guest_token": "g" * 43,
         }
 
         response = self.client.post(
             "/api/v1/assistant/chat",
-            json={"user_id": 9876, "message": "Hello"},
+            json={"user_id": 9876, "message": "Hello", "guest_token": "g" * 43},
         )
 
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["guest_token"], "g" * 43)
         process_message.assert_called_once_with(None, "Hello")
 
     @patch("app.routes.assistant_routes.requests.get")

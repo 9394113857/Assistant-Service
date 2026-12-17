@@ -11,9 +11,15 @@ import unittest
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from selenium import webdriver
-from selenium.webdriver.chrome.options import Options
-from selenium.webdriver.support.ui import WebDriverWait
+try:
+    from selenium import webdriver
+    from selenium.webdriver.chrome.options import Options
+    from selenium.webdriver.support.ui import WebDriverWait
+except ImportError as exc:
+    raise unittest.SkipTest(
+        "Selenium is required only for the dedicated Angular browser E2E workflow."
+    ) from exc
+
 from werkzeug.serving import make_server
 
 from app import create_app
@@ -107,6 +113,7 @@ class AngularGuestLifecycleE2E(unittest.TestCase):
         options.add_argument("--disable-dev-shm-usage")
         options.add_argument("--disable-gpu")
         cls.driver = webdriver.Chrome(options=options)
+        cls.driver.set_window_size(1440, 1000)
         cls.driver.set_script_timeout(30)
 
         # Route only non-local dependencies to the local mock server.
@@ -120,7 +127,7 @@ class AngularGuestLifecycleE2E(unittest.TestCase):
                   const value = String(url);
                   const local = value.startsWith('http://127.0.0.1:4200/') ||
                                 value.startsWith('http://127.0.0.1:5000/') ||
-                                value.startsWith('/') ;
+                                value.startsWith('/');
                   this.__e2eOriginalUrl = value;
                   this.__e2eMocked = !local;
                   return originalOpen.call(
@@ -163,6 +170,18 @@ class AngularGuestLifecycleE2E(unittest.TestCase):
     def open_chat(self):
         launcher = self.wait.until(lambda d: d.find_element("css selector", ".chat-launcher"))
         if not self.driver.find_elements("css selector", ".chat-window"):
+            # Verify the launcher is actually the topmost hit target. Do not
+            # bypass an overlapping storefront control with a JavaScript click.
+            self.wait.until(lambda d: d.execute_script("""
+                const button = document.querySelector('.chat-launcher');
+                if (!button) return false;
+                const rect = button.getBoundingClientRect();
+                const target = document.elementFromPoint(
+                    rect.left + rect.width / 2,
+                    rect.top + rect.height / 2
+                );
+                return target === button || button.contains(target);
+            """))
             launcher.click()
         self.wait.until(lambda d: d.find_element("css selector", ".chat-window").is_displayed())
 

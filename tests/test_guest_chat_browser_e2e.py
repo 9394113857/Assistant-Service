@@ -10,9 +10,6 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from selenium import webdriver
-from selenium.webdriver.chrome.options import Options
-from selenium.webdriver.support.ui import WebDriverWait
 
 from app import create_app
 from app.extensions import db
@@ -41,6 +38,13 @@ class FrontendHandler(BaseHTTPRequestHandler):
 class GuestChatBrowserE2ETests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # Selenium is installed only in the dedicated browser-E2E workflow.
+        # Keep imports lazy so the ordinary backend unit-test job can discover
+        # this module without requiring browser-test dependencies.
+        from selenium import webdriver
+        from selenium.webdriver.chrome.options import Options
+        from selenium.webdriver.support.ui import WebDriverWait
+
         cls.temp_dir = tempfile.TemporaryDirectory(prefix="guest-chat-e2e-")
         cls.database_path = os.path.join(cls.temp_dir.name, "guest-chat.sqlite")
         os.environ["AUTH_SERVICE_URL"] = "http://127.0.0.1:9"

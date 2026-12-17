@@ -61,7 +61,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: 9394113857/Angular-Ecommerce
-          ref: 14a71432a2577a14b07d80d6e5c707d61f5d5a04
+          ref: 4e1e5934e445751a2ade59bdd1fd91223b7c21a2
           path: angular-ecommerce
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -125,7 +125,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: 9394113857/Angular-Ecommerce
-          ref: 14a71432a2577a14b07d80d6e5c707d61f5d5a04
+          ref: 4e1e5934e445751a2ade59bdd1fd91223b7c21a2
           path: angular-ecommerce
       - name: Verify the shared request and response contract
         run: |
@@ -154,5 +154,5 @@ jobs:
       - name: Record exact source revisions
         run: |
           echo "Assistant-Service source: ${{ github.event.pull_request.head.sha || github.sha }}"
-          echo "Angular-Ecommerce source: 14a71432a2577a14b07d80d6e5c707d61f5d5a04"
+          echo "Angular-Ecommerce source: 4e1e5934e445751a2ade59bdd1fd91223b7c21a2"
           echo "No production endpoints, credentials, databases, or deployment actions are used."

@@ -24,6 +24,12 @@ class PostgreSQLTrainingWorkerConcurrencyTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = create_app(testing=True, database_url=DATABASE_URL)
 
+    @classmethod
+    def tearDownClass(cls):
+        with cls.app.app_context():
+            db.session.remove()
+            db.engine.dispose()
+
     def setUp(self):
         with self.app.app_context():
             self.project = MlLabProject(user_id=987654, name="PostgreSQL worker concurrency test")

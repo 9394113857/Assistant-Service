@@ -1,6 +1,9 @@
 name: Guest Chat Cross-Repository Integration
 
 on:
+  push:
+    branches:
+      - fix/guest-chat-session-isolation
   pull_request:
     branches: [main]
     paths:

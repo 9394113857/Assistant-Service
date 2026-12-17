@@ -102,6 +102,17 @@ class GuestChatSessionDatabaseIntegrationTests(unittest.TestCase):
         self.db.drop_all()
         self.app_context.pop()
 
+        # create_app() attaches a TimedRotatingFileHandler to the shared
+        # Flask application logger. Close it after this integration test so
+        # the test runner does not retain an open assistant.log descriptor.
+        from logging.handlers import TimedRotatingFileHandler
+
+        for handler in list(self.app.logger.handlers):
+            if isinstance(handler, TimedRotatingFileHandler):
+                self.app.logger.removeHandler(handler)
+                handler.flush()
+                handler.close()
+
     def _send_guest_message(self, token, message):
         with (
             patch(

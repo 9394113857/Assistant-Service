@@ -41,9 +41,14 @@ class GuestChatBrowserE2ETests(unittest.TestCase):
         # Selenium is installed only in the dedicated browser-E2E workflow.
         # Keep imports lazy so the ordinary backend unit-test job can discover
         # this module without requiring browser-test dependencies.
-        from selenium import webdriver
-        from selenium.webdriver.chrome.options import Options
-        from selenium.webdriver.support.ui import WebDriverWait
+        try:
+            from selenium import webdriver
+            from selenium.webdriver.chrome.options import Options
+            from selenium.webdriver.support.ui import WebDriverWait
+        except ImportError as exc:
+            raise unittest.SkipTest(
+                "Selenium is required only for the dedicated browser-E2E workflow."
+            ) from exc
 
         cls.temp_dir = tempfile.TemporaryDirectory(prefix="guest-chat-e2e-")
         cls.database_path = os.path.join(cls.temp_dir.name, "guest-chat.sqlite")

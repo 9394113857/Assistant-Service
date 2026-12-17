@@ -60,25 +60,27 @@ def create_app(testing: bool = False, database_url: str | None = None):
     # --------------------------
     # Logging Setup
     # --------------------------
-    logs_path = os.path.join(os.getcwd(), "logs")
-    os.makedirs(logs_path, exist_ok=True)
+    # Unit/integration tests create many Flask app instances that share the
+    # same named logger. Avoid opening a file handler in test mode; otherwise
+    # each app factory call can leak an unused assistant.log descriptor.
+    if not testing:
+        logs_path = os.path.join(os.getcwd(), "logs")
+        os.makedirs(logs_path, exist_ok=True)
 
-    log_file = os.path.join(logs_path, "assistant.log")
+        log_file = os.path.join(logs_path, "assistant.log")
 
-    handler = TimedRotatingFileHandler(
-        log_file,
-        when="midnight",
-        interval=1,
-        backupCount=30,
-        encoding="utf-8"
-    )
-
-    handler.setFormatter(logging.Formatter(
-        "%(asctime)s [%(levelname)s] %(message)s"
-    ))
-
-    if not app.logger.handlers:
-        app.logger.addHandler(handler)
+        if not any(isinstance(existing, TimedRotatingFileHandler) for existing in app.logger.handlers):
+            handler = TimedRotatingFileHandler(
+                log_file,
+                when="midnight",
+                interval=1,
+                backupCount=30,
+                encoding="utf-8"
+            )
+            handler.setFormatter(logging.Formatter(
+                "%(asctime)s [%(levelname)s] %(message)s"
+            ))
+            app.logger.addHandler(handler)
 
     app.logger.setLevel(logging.INFO)
     app.logger.info("Assistant service starting...")

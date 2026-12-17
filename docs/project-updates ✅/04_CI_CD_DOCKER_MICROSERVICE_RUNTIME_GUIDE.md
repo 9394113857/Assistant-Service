@@ -91,3 +91,16 @@ Docker packages the application and its dependencies into a reproducible image. 
 - Check health endpoint and build metadata/commit.
 - Inspect application logs for startup, database connectivity and model loading where relevant.
 - Run a small safe API smoke test; avoid creating/cancelling real orders unless intentionally testing with test data.
+
+ 
+## Database migration lifecycle (Assistant-Service)
+
+Application startup and database schema changes are separate operations.
+
+- The Docker container starts Gunicorn and the Flask application; it must not run `flask db upgrade` automatically.
+- Use the guarded **Common Database Management** workflow for schema changes. Its migration operation is a manual, explicitly confirmed action; its status operation is read-only.
+- Before deploying application code that depends on a new schema, inspect the pending Alembic revisions and validate the migration through CI, then run the guarded migration workflow and verify the resulting database revision.
+- Deploy the application only after the required schema is confirmed present. For backward-compatible changes, use an expand/deploy/contract sequence where appropriate.
+- A successful container startup or root health response is not proof that the database is connected or at the expected Alembic revision. Verify database readiness separately.
+
+This separation prevents a routine image restart, scale event, or redeploy from silently applying schema changes. PostgreSQL migration validation in CI remains a disposable-database check; it does not apply migrations to production.

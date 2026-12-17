@@ -21,6 +21,10 @@ except ImportError as exc:
     ) from exc
 
 from werkzeug.serving import make_server
+from flask_jwt_extended import create_access_token
+
+
+LOGIN_ACCESS_TOKEN = None
 
 from app import create_app
 from app.extensions import db
@@ -42,7 +46,7 @@ class AngularHandler(SimpleHTTPRequestHandler):
         if self.path.startswith("/__mock__/"):
             if self.command == "POST" and original_url.endswith("/login"):
                 body = json.dumps({
-                    "access_token": "isolated-e2e-account-token",
+                    "access_token": LOGIN_ACCESS_TOKEN,
                     "refresh_token": "isolated-e2e-refresh-token",
                     "userId": 7654321,
                     "role": "user"
@@ -98,6 +102,11 @@ class AngularGuestLifecycleE2E(unittest.TestCase):
         cls.app_context = cls.app.app_context()
         cls.app_context.push()
         db.create_all()
+        global LOGIN_ACCESS_TOKEN
+        LOGIN_ACCESS_TOKEN = create_access_token(
+            identity="7654321",
+            additional_claims={"role": "user"},
+        )
 
         cls.backend = make_server("127.0.0.1", BACKEND_PORT, cls.app, threaded=True)
         cls.backend_thread = threading.Thread(target=cls.backend.serve_forever, daemon=True)
@@ -216,7 +225,8 @@ class AngularGuestLifecycleE2E(unittest.TestCase):
         self.driver.find_element("id", "chat-login-email").send_keys("e2e@example.invalid")
         self.driver.find_element("id", "chat-login-password").send_keys("isolated-test-password")
         self.driver.find_element("css selector", ".chat-login-panel button[type='submit']").click()
-        self.wait.until(lambda d: d.find_element("css selector", ".chat-header button.product-action-button").is_displayed())
+        self.wait.until(lambda d: not d.find_elements("css selector", ".chat-login-panel"))
+        self.wait.until(lambda d: self.driver.execute_script("return localStorage.getItem('token')") == LOGIN_ACCESS_TOKEN)
         self.assertIsNone(self.driver.execute_script("return localStorage.getItem('assistant_guest_token')"))
         self.assertEqual(
             self.driver.execute_script("return localStorage.getItem('token')"),

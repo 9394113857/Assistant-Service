@@ -5,10 +5,9 @@ The Assistant-Service chat API and SQLite database remain real and local.
 """
 import json
 import os
+import tempfile
 import threading
-import time
 import unittest
-from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -87,8 +86,9 @@ class AngularGuestLifecycleE2E(unittest.TestCase):
         if not (FRONTEND_DIST / "index.html").is_file():
             raise RuntimeError(f"Angular build not found: {FRONTEND_DIST}")
 
-        cls.temp_dir = None
-        cls.app = create_app(testing=True, database_url="sqlite://")
+        cls.temp_dir = tempfile.TemporaryDirectory(prefix="angular-guest-e2e-")
+        database_path = Path(cls.temp_dir.name) / "assistant-e2e.sqlite"
+        cls.app = create_app(testing=True, database_url=f"sqlite:///{database_path}")
         cls.app_context = cls.app.app_context()
         cls.app_context.push()
         db.create_all()
@@ -157,6 +157,8 @@ class AngularGuestLifecycleE2E(unittest.TestCase):
             db.session.remove()
             db.drop_all()
             cls.app_context.pop()
+        if getattr(cls, "temp_dir", None):
+            cls.temp_dir.cleanup()
 
     def open_chat(self):
         launcher = self.wait.until(lambda d: d.find_element("css selector", ".chat-launcher"))
@@ -186,6 +188,9 @@ class AngularGuestLifecycleE2E(unittest.TestCase):
         reloaded_token = self.send_chat("Continue after refreshing the real storefront")
         self.assertEqual(reloaded_token, first_token)
 
+        # Reload once more to return to the welcome panel, where the real app exposes login.
+        self.driver.refresh()
+        self.wait.until(lambda d: d.find_element("css selector", ".chat-launcher").is_displayed())
         self.open_chat()
         self.driver.find_element("xpath", "//button[contains(., 'Log in to your account')]").click()
         self.wait.until(lambda d: d.find_element("id", "chat-login-email").is_displayed())

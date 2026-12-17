@@ -82,5 +82,77 @@ class GuestChatSessionIsolationTests(unittest.TestCase):
             chat_session.query.filter_by.assert_called_once_with(user_id=42)
 
 
+
+class GuestChatSessionDatabaseIntegrationTests(unittest.TestCase):
+    """Exercise guest session lookup against a real isolated SQLite database."""
+
+    def setUp(self):
+        from app import create_app
+        from app.extensions import db
+
+        self.db = db
+        self.app = create_app(testing=True)
+        self.app_context = self.app.app_context()
+        self.app_context.push()
+        self.db.create_all()
+
+    def tearDown(self):
+        self.db.session.remove()
+        self.db.drop_all()
+        self.app_context.pop()
+
+    def _send_guest_message(self, token, message):
+        with (
+            patch(
+                "app.services.assistant_orchestrator.resolve_followup",
+                side_effect=lambda text, context: text,
+            ),
+            patch(
+                "app.services.assistant_orchestrator.detect_intent_with_source",
+                return_value=("unknown", 0.2, "rule_v4", "rule"),
+            ),
+            patch("app.services.assistant_orchestrator.get_intent_handler") as handler_factory,
+            patch(
+                "app.services.assistant_orchestrator.get_chat_product_cards",
+                return_value=([], []),
+            ),
+        ):
+            handler_factory.return_value.handle.return_value = "General shopping help."
+            return process_user_message(None, message, guest_token=token)
+
+    def test_same_guest_token_reuses_session_and_different_tokens_are_isolated(self):
+        from app.models.chat_session import ChatSession
+        from app.models.chat_message import ChatMessage
+
+        first_token = "a" * 64
+        second_token = "b" * 64
+
+        first_response = self._send_guest_message(first_token, "First guest message")
+        same_guest_response = self._send_guest_message(first_token, "Continue first guest")
+        second_response = self._send_guest_message(second_token, "Second guest message")
+
+        first_session = ChatSession.query.filter_by(
+            guest_token_hash=hash_guest_token(first_token)
+        ).one()
+        second_session = ChatSession.query.filter_by(
+            guest_token_hash=hash_guest_token(second_token)
+        ).one()
+
+        self.assertEqual(first_response["guest_token"], first_token)
+        self.assertEqual(same_guest_response["guest_token"], first_token)
+        self.assertEqual(second_response["guest_token"], second_token)
+        self.assertNotEqual(first_session.id, second_session.id)
+        self.assertEqual(
+            ChatMessage.query.filter_by(session_id=first_session.id).count(),
+            4,
+        )
+        self.assertEqual(
+            ChatMessage.query.filter_by(session_id=second_session.id).count(),
+            2,
+        )
+        self.assertNotIn(first_token, first_session.guest_token_hash)
+        self.assertNotIn(second_token, second_session.guest_token_hash)
+
+
 if __name__ == "__main__":
     unittest.main()

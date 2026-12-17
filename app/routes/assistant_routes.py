@@ -277,7 +277,9 @@ def chat():
                 "code": "SESSION_EXPIRED",
             }), 401
 
-    result = process_user_message(user_id, message)
+    # Pass the opaque guest identity explicitly; authenticated requests ignore it.
+    guest_token = data.get("guest_token") if user_id is None else None
+    result = process_user_message(user_id, message, guest_token=guest_token)
     return jsonify(result)
 
 

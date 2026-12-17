@@ -95,6 +95,7 @@ class GuestChatSessionDatabaseIntegrationTests(unittest.TestCase):
         self.app_context = self.app.app_context()
         self.app_context.push()
         self.db.create_all()
+        self.client = self.app.test_client()
 
     def tearDown(self):
         self.db.session.remove()
@@ -118,7 +119,12 @@ class GuestChatSessionDatabaseIntegrationTests(unittest.TestCase):
             ),
         ):
             handler_factory.return_value.handle.return_value = "General shopping help."
-            return process_user_message(None, message, guest_token=token)
+            response = self.client.post(
+                "/api/v1/assistant/chat",
+                json={"message": message, "guest_token": token},
+            )
+            self.assertEqual(response.status_code, 200)
+            return response.get_json()
 
     def test_same_guest_token_reuses_session_and_different_tokens_are_isolated(self):
         from app.models.chat_session import ChatSession

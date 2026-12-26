@@ -531,3 +531,5 @@ jobs:
           echo "model_promotion_pr_url=$LIVE_MODEL_PR_URL" >> "$GITHUB_OUTPUT"
           echo "model_promotion_merge_commit=$LIVE_MODEL_MERGE_COMMIT" >> "$GITHUB_OUTPUT"
           echo "Live service verified: commit=$LIVE_COMMIT model=$LIVE_MODEL_ID artifact=$LIVE_MODEL_SHA"
+
+

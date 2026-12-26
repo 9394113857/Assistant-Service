@@ -23,8 +23,6 @@
 #   - Updates latest only after the versioned image push succeeds
 #
 # NOTIFICATIONS:
-#   - CI validation emails report validation success/failure only.
-#   - Docker emails are sent only after both image pushes succeed.
 #
 # ============================================================
 
@@ -199,54 +197,6 @@ jobs:
           }
           echo "Immutable Assistant-Service release tag $RELEASE_TAG points to main history at $TAG_SHA."
 
-      - name: 📧 CI Validation Success Email
-        if: success()
-        uses: dawidd6/action-send-mail@v3
-        # Email is best-effort: Gmail quota/SMTP failures must not fail CI or Docker publishing.
-        continue-on-error: true
-        with:
-          server_address: smtp.gmail.com
-          server_port: 465
-          secure: true
-          username: ${{ secrets.MAIL_USERNAME }}
-          password: ${{ secrets.MAIL_PASSWORD }}
-          subject: "✅ CI PASSED | Assistant Service | ${{ github.ref_name }}"
-          to: ${{ secrets.MAIL_TO }}
-          cc: ${{ secrets.MAIL_CC }}
-          from: Assistant Service <${{ secrets.MAIL_USERNAME }}>
-          body: |
-            ✅ ASSISTANT SERVICE CI VALIDATION PASSED
-            Repository: ${{ github.repository }}
-            Commit: ${{ github.sha }}
-            Ref: ${{ github.ref }}
-            Actor: ${{ github.actor }}
-            Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-            Checks: dependency installation, required files, Python syntax, and unit tests.
-            This is not a Docker release or deployment confirmation.
-
-      - name: 📧 CI Validation Failure Email
-        if: failure()
-        uses: dawidd6/action-send-mail@v3
-        # Email is best-effort: Gmail quota/SMTP failures must not fail CI or Docker publishing.
-        continue-on-error: true
-        with:
-          server_address: smtp.gmail.com
-          server_port: 465
-          secure: true
-          username: ${{ secrets.MAIL_USERNAME }}
-          password: ${{ secrets.MAIL_PASSWORD }}
-          subject: "🚨 CI FAILED | Assistant Service | ${{ github.ref_name }}"
-          to: ${{ secrets.MAIL_TO }}
-          cc: ${{ secrets.MAIL_CC }}
-          from: Assistant Service <${{ secrets.MAIL_USERNAME }}>
-          body: |
-            🚨 ASSISTANT SERVICE CI VALIDATION FAILED
-            Repository: ${{ github.repository }}
-            Commit: ${{ github.sha }}
-            Ref: ${{ github.ref }}
-            Actor: ${{ github.actor }}
-            Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-            Inspect the failed validation step in GitHub Actions.
 
       # --------------------------------------------------------
       # STEP 6: FINAL CI SUCCESS LOG
@@ -745,57 +695,6 @@ jobs:
           echo "Immutable Digest Manifest: SUCCESS"
           echo "Release Status: SUCCESS"
           echo "======================================"
-
-      - name: 📧 Docker Release Success Email
-        if: success()
-        uses: dawidd6/action-send-mail@v3
-        # Email is best-effort: Gmail quota/SMTP failures must not fail CI or Docker publishing.
-        continue-on-error: true
-        with:
-          server_address: smtp.gmail.com
-          server_port: 465
-          secure: true
-          username: ${{ secrets.MAIL_USERNAME }}
-          password: ${{ secrets.MAIL_PASSWORD }}
-          subject: "🐳 DOCKER RELEASE SUCCESS | Assistant Service | ${{ github.ref_name }}"
-          to: ${{ secrets.MAIL_TO }}
-          cc: ${{ secrets.MAIL_CC }}
-          from: Assistant Service <${{ secrets.MAIL_USERNAME }}>
-          body: |
-            🐳 ASSISTANT SERVICE DOCKER RELEASE SUCCESS
-            Version: ${{ github.ref_name }}
-            Commit: ${{ github.sha }}
-            Version image: ${{ secrets.DOCKERHUB_USERNAME }}/assistant-service:${{ github.ref_name }}
-            Deployment image: ${{ secrets.DOCKERHUB_USERNAME }}/assistant-service:latest
-            Registry: https://hub.docker.com/r/${{ secrets.DOCKERHUB_USERNAME }}/assistant-service
-            Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-            Both version and latest image pushes succeeded.
-            This confirms publishing only, not Render deployment.
-
-      - name: 📧 Docker Release Failure Email
-        if: failure()
-        uses: dawidd6/action-send-mail@v3
-        # Email is best-effort: Gmail quota/SMTP failures must not fail CI or Docker publishing.
-        continue-on-error: true
-        with:
-          server_address: smtp.gmail.com
-          server_port: 465
-          secure: true
-          username: ${{ secrets.MAIL_USERNAME }}
-          password: ${{ secrets.MAIL_PASSWORD }}
-          subject: "🚨 DOCKER RELEASE FAILED | Assistant Service | ${{ github.ref_name }}"
-          to: ${{ secrets.MAIL_TO }}
-          cc: ${{ secrets.MAIL_CC }}
-          from: Assistant Service <${{ secrets.MAIL_USERNAME }}>
-          body: |
-            🚨 ASSISTANT SERVICE DOCKER RELEASE FAILED
-            Version: ${{ github.ref_name }}
-            Commit: ${{ github.sha }}
-            Image: ${{ secrets.DOCKERHUB_USERNAME }}/assistant-service
-            Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-            Inspect Docker build, verification, registry login, and push logs.
-
-
 
 
   # ============================================================

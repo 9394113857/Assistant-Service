@@ -7,6 +7,59 @@ from app.services.conversation_memory import (
 
 
 class ConversationMemoryTests(unittest.TestCase):
+    def test_extracts_name_budget_and_shopping_interest_from_one_turn(self):
+        history = [
+            "user: Hi, my name is Arjun. I'm looking for a gaming laptop and my budget is ₹65,000.",
+        ]
+        self.assertEqual(
+            extract_conversation_profile(history),
+            {"name": "Arjun", "interest": "gaming laptop", "budget": "₹65,000"},
+        )
+
+    def test_answers_name_interest_and_budget_in_one_question(self):
+        history = [
+            "user: Hi, my name is Arjun. I'm looking for a gaming laptop and my budget is ₹65,000.",
+        ]
+        self.assertEqual(
+            answer_profile_question(
+                "What is my name, what am I looking for, and what is my budget?",
+                history,
+            ),
+            "From our conversation, your name is Arjun, you're looking for gaming laptop, and your budget is ₹65,000.",
+        )
+
+    def test_extracts_interest_from_common_shopping_phrases(self):
+        self.assertEqual(
+            extract_conversation_profile(["user: I want to buy a smartphone."]),
+            {"interest": "smartphone"},
+        )
+
+    def test_answers_interest_question_without_other_profile_fields(self):
+        self.assertEqual(
+            answer_profile_question(
+                "What am I looking for?",
+                ["user: I'm looking for a gaming laptop."],
+            ),
+            "From our conversation, you're looking for gaming laptop.",
+        )
+
+    def test_preserves_decimal_product_specifications(self):
+        self.assertEqual(
+            extract_conversation_profile([
+                "user: I'm looking for a 15.6-inch laptop."
+            ]),
+            {"interest": "15.6-inch laptop"},
+        )
+
+    def test_recognizes_current_tense_product_prefixed_recall_question(self):
+        self.assertEqual(
+            answer_profile_question(
+                "What product am I looking for?",
+                ["user: I'm looking for a gaming laptop."],
+            ),
+            "From our conversation, you're looking for gaming laptop.",
+        )
+
     def test_extracts_name_and_budget_from_separate_user_turns(self):
         history = [
             "user: Hi, my name is Rahul. I'm looking for a gaming laptop.",
@@ -16,7 +69,7 @@ class ConversationMemoryTests(unittest.TestCase):
         ]
         self.assertEqual(
             extract_conversation_profile(history),
-            {"name": "Rahul", "budget": "₹80,000"},
+            {"name": "Rahul", "interest": "gaming laptop", "budget": "₹80,000"},
         )
 
     def test_answers_name_and_budget_recall_question(self):

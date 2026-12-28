@@ -11,6 +11,7 @@ from app.models.assistant_training_log import AssistantTrainingLog
 from app.services.intent_service import detect_intent_with_source
 from app.services.intent_registry import get_intent_handler
 from app.services.followup_resolver import resolve_followup
+from app.services.conversation_memory import answer_profile_question
 from app.services.tool_router import get_chat_product_cards
 
 CONFIDENCE_THRESHOLD = 0.60
@@ -91,7 +92,7 @@ def process_user_message(user_id, message, conversation_id=None):
         ChatMessage.query
         .filter_by(session_id=session.id)
         .order_by(ChatMessage.id.desc())
-        .limit(3)
+        .limit(50)
         .all()
     )
     conversation_context = [
@@ -119,8 +120,11 @@ def process_user_message(user_id, message, conversation_id=None):
     if confidence_score is None or confidence_score < CONFIDENCE_THRESHOLD:
         intent = "unknown"
 
+    memory_reply = answer_profile_question(message, conversation_context)
     guest_reply = guest_login_message(intent) if user_id is None else None
-    if guest_reply:
+    if memory_reply:
+        assistant_reply = memory_reply
+    elif guest_reply:
         assistant_reply = guest_reply
     else:
         handler = get_intent_handler(intent)

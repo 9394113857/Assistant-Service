@@ -45,7 +45,7 @@ def answer_profile_question(message, previous_messages):
     text = (message or "").strip()
     asks_name = bool(_NAME_QUESTION.search(text))
     asks_budget = bool(_BUDGET_QUESTION.search(text)) or (
-        asks_name and bool(re.search(r"\\band\\s+budget\\b", text, re.IGNORECASE))
+        asks_name and bool(re.search(r"\band\s+budget\b", text, re.IGNORECASE))
     )
     if not asks_name and not asks_budget:
         return None

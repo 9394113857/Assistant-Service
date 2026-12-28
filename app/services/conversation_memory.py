@@ -9,12 +9,26 @@ _BUDGET_PATTERN = re.compile(
     r"\bmy budget is\s*(?:₹\s*|INR\s*)?([\d,]+(?:\.\d+)?)\s*(k|lakh|lakhs)?",
     re.IGNORECASE,
 )
+_INTEREST_PATTERNS = (
+    re.compile(r"\b(?:i am|i'm|im) looking for\s+(.+?)(?=[,.!?;]|\s+and\s+my\s+(?:budget|name)\b|$)", re.IGNORECASE),
+    re.compile(r"\b(?:i want to buy|i'd like to buy|i would like to buy|i need|i am interested in|i'm interested in|im interested in|i am shopping for|i'm shopping for)\s+(.+?)(?=[,.!?;]|\s+and\s+my\s+(?:budget|name)\b|$)", re.IGNORECASE),
+)
+_INTEREST_QUESTION = re.compile(
+    r"\b(?:what am i looking for|what (?:product|item) (?:was i )?(?:looking for|interested in)|what do i want to buy|what am i interested in|what is my shopping interest)\b",
+    re.IGNORECASE,
+)
 _NAME_QUESTION = re.compile(r"\b(?:what(?:'s| is)|tell me)\s+(?:my\s+)?name\b|\bwho am i\b", re.IGNORECASE)
 _BUDGET_QUESTION = re.compile(r"\b(?:what(?:'s| is)|tell me)\s+(?:my\s+)?budget\b|\bhow much (?:can|do) i spend\b", re.IGNORECASE)
 
 
+def _clean_interest(value):
+    value = re.sub(r"\s+", " ", value).strip(" \t\r\n.,!?;:")
+    value = re.sub(r"^(?:a|an|the)\s+", "", value, flags=re.IGNORECASE)
+    return value[:100].strip()
+
+
 def extract_conversation_profile(previous_messages):
-    """Extract only explicitly stated name and budget facts from user turns."""
+    """Extract only explicitly stated name, budget, and shopping interest from user turns."""
     profile = {}
     for entry in previous_messages or []:
         text = str(entry).strip()
@@ -37,6 +51,14 @@ def extract_conversation_profile(previous_messages):
                 amount *= 100000
             profile["budget"] = f"₹{amount:,.0f}"
 
+        for pattern in _INTEREST_PATTERNS:
+            interest_match = pattern.search(text)
+            if interest_match:
+                interest = _clean_interest(interest_match.group(1))
+                if interest:
+                    profile["interest"] = interest
+                break
+
     return profile
 
 
@@ -47,16 +69,22 @@ def answer_profile_question(message, previous_messages):
     asks_budget = bool(_BUDGET_QUESTION.search(text)) or (
         asks_name and bool(re.search(r"\band\s+budget\b", text, re.IGNORECASE))
     )
-    if not asks_name and not asks_budget:
+    asks_interest = bool(_INTEREST_QUESTION.search(text)) or (
+        bool(re.search(r"\bwhat am i\b", text, re.IGNORECASE))
+        and bool(re.search(r"\blooking for\b", text, re.IGNORECASE))
+    )
+    if not asks_name and not asks_budget and not asks_interest:
         return None
 
     profile = extract_conversation_profile(previous_messages)
     details = []
     if asks_name:
         details.append(f"your name is {profile['name']}" if profile.get("name") else "you haven't told me your name yet")
+    if asks_interest:
+        details.append(f"you're looking for {profile['interest']}" if profile.get("interest") else "you haven't told me what product you're looking for yet")
     if asks_budget:
         details.append(f"your budget is {profile['budget']}" if profile.get("budget") else "you haven't shared your budget yet")
 
-    if len(details) == 2:
-        return f"From our conversation, {details[0]} and {details[1]}."
+    if len(details) > 1:
+        return f"From our conversation, {', '.join(details[:-1])}, and {details[-1]}."
     return f"From our conversation, {details[0]}."

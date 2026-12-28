@@ -9,12 +9,19 @@ _BUDGET_PATTERN = re.compile(
     r"\bmy budget is\s*(?:₹\s*|INR\s*)?([\d,]+(?:\.\d+)?)\s*(k|lakh|lakhs)?",
     re.IGNORECASE,
 )
+# A decimal point between digits is part of a product specification (15.6-inch),
+# not the end of the shopping-interest phrase.
+_INTEREST_END = r"(?=[!?;]|,(?!\d)|\.(?!\d)|\s+and\s+my\s+(?:budget|name)\b|$)"
 _INTEREST_PATTERNS = (
-    re.compile(r"\b(?:i am|i'm|im) looking for\s+(.+?)(?=[,.!?;]|\s+and\s+my\s+(?:budget|name)\b|$)", re.IGNORECASE),
-    re.compile(r"\b(?:i want to buy|i'd like to buy|i would like to buy|i need|i am interested in|i'm interested in|im interested in|i am shopping for|i'm shopping for)\s+(.+?)(?=[,.!?;]|\s+and\s+my\s+(?:budget|name)\b|$)", re.IGNORECASE),
+    re.compile(r"\b(?:i am|i'm|im) looking for\s+(.+?)" + _INTEREST_END, re.IGNORECASE),
+    re.compile(
+        r"\b(?:i want to buy|i'd like to buy|i would like to buy|i need|i am interested in|i'm interested in|im interested in|i am shopping for|i'm shopping for)\s+(.+?)"
+        + _INTEREST_END,
+        re.IGNORECASE,
+    ),
 )
 _INTEREST_QUESTION = re.compile(
-    r"\b(?:what am i looking for|what (?:product|item) (?:was i )?(?:looking for|interested in)|what do i want to buy|what am i interested in|what is my shopping interest)\b",
+    r"\b(?:what am i looking for|what (?:product|item) (?:(?:was|am) i |is my )?(?:looking for|interested in)|what do i want to buy|what am i interested in|what is my shopping interest)\b",
     re.IGNORECASE,
 )
 _NAME_QUESTION = re.compile(r"\b(?:what(?:'s| is)|tell me)\s+(?:my\s+)?name\b|\bwho am i\b", re.IGNORECASE)

@@ -241,9 +241,24 @@ def database_identity_diagnostic(reviewer_id):
 def chat():
     data = request.get_json(silent=True) or {}
     message = data.get("message")
+    conversation_id = data.get("conversation_id")
 
     if not isinstance(message, str) or not message.strip():
         return jsonify({"error": "message is required"}), 400
+
+    # Conversation IDs are opaque UUIDs, not authentication credentials.
+    # They are always combined with the verified JWT identity in the service.
+    if conversation_id is not None:
+        if not isinstance(conversation_id, str):
+            return jsonify({"error": "conversation_id must be a UUID string"}), 400
+        try:
+            from uuid import UUID
+            conversation_id = str(UUID(conversation_id))
+        except (TypeError, ValueError, AttributeError):
+            return jsonify({"error": "conversation_id must be a valid UUID"}), 400
+    else:
+        from uuid import uuid4
+        conversation_id = str(uuid4())
 
     # Never trust a user_id supplied in the request body. Authenticated identity
     # must come from the verified Auth-Service JWT; no token means guest chat.
@@ -277,7 +292,13 @@ def chat():
                 "code": "SESSION_EXPIRED",
             }), 401
 
-    result = process_user_message(user_id, message)
+    try:
+        result = process_user_message(user_id, message, conversation_id)
+    except PermissionError:
+        # Do not reveal whether another identity owns the supplied UUID.
+        return jsonify({"error": "Conversation not found"}), 404
+
+    result["conversation_id"] = conversation_id
     return jsonify(result)
 
 

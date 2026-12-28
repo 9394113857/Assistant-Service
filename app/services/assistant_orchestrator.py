@@ -1,4 +1,7 @@
 import logging
+from uuid import uuid4
+
+from sqlalchemy.exc import IntegrityError
 
 from app.extensions import db
 from app.models.chat_session import ChatSession
@@ -42,7 +45,33 @@ def guest_login_message(intent):
     return None
 
 
-def process_user_message(user_id, message):
+def _resolve_chat_session(user_id, conversation_id):
+    """Find or create an identity-scoped session, tolerating concurrent first turns."""
+    session = ChatSession.query.filter_by(conversation_id=conversation_id).first()
+
+    if session is not None:
+        if session.user_id != user_id:
+            raise PermissionError("Conversation does not belong to this identity.")
+        return session
+
+    session = ChatSession(user_id=user_id, conversation_id=conversation_id)
+    db.session.add(session)
+    try:
+        db.session.commit()
+        return session
+    except IntegrityError:
+        # Another request may have created the same conversation between our
+        # lookup and insert. Roll back before reloading the winning row.
+        db.session.rollback()
+        session = ChatSession.query.filter_by(conversation_id=conversation_id).first()
+        if session is None:
+            raise
+        if session.user_id != user_id:
+            raise PermissionError("Conversation does not belong to this identity.")
+        return session
+
+
+def process_user_message(user_id, message, conversation_id=None):
     message = (message or "").strip()
     if not message:
         return {
@@ -53,17 +82,10 @@ def process_user_message(user_id, message):
             "detection_source": "rule",
         }
 
-    session = (
-        ChatSession.query
-        .filter_by(user_id=user_id)
-        .order_by(ChatSession.created_at.desc())
-        .first()
-    )
-
-    if not session:
-        session = ChatSession(user_id=user_id)
-        db.session.add(session)
-        db.session.commit()
+    # A conversation UUID is the session key. Never fall back to the shared
+    # legacy NULL-user guest session: that would mix unrelated guest contexts.
+    conversation_id = conversation_id or str(uuid4())
+    session = _resolve_chat_session(user_id, conversation_id)
 
     recent_messages = (
         ChatMessage.query
@@ -128,4 +150,5 @@ def process_user_message(user_id, message):
         "detection_source": detection_source,
         "products": products,
         "related_products": related_products,
+        "conversation_id": conversation_id,
     }

@@ -1,5 +1,6 @@
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
+from uuid import UUID
 
 import requests
 
@@ -18,7 +19,7 @@ class AssistantChatIdentityTests(unittest.TestCase):
         return {"Authorization": f"Bearer {token}"}
 
     @patch("app.routes.assistant_routes.process_user_message")
-    def test_guest_request_ignores_client_supplied_user_id(self, process_message):
+    def test_guest_request_ignores_client_supplied_user_id_and_gets_conversation_id(self, process_message):
         process_message.return_value = {
             "response": "Hello",
             "intent": "greeting",
@@ -32,11 +33,35 @@ class AssistantChatIdentityTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        process_message.assert_called_once_with(None, "Hello")
+        payload = response.get_json()
+        UUID(payload["conversation_id"])
+        process_message.assert_called_once_with(None, "Hello", payload["conversation_id"])
+
+    @patch("app.routes.assistant_routes.process_user_message")
+    def test_guest_conversation_id_is_forwarded_to_session_scoping(self, process_message):
+        process_message.return_value = {"response": "Hello"}
+        conversation_id = "123e4567-e89b-42d3-a456-426614174000"
+
+        response = self.client.post(
+            "/api/v1/assistant/chat",
+            json={"message": "Hello", "conversation_id": conversation_id},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        process_message.assert_called_once_with(None, "Hello", conversation_id)
+        self.assertEqual(response.get_json()["conversation_id"], conversation_id)
+
+    def test_invalid_conversation_id_is_rejected(self):
+        response = self.client.post(
+            "/api/v1/assistant/chat",
+            json={"message": "Hello", "conversation_id": "not-a-uuid"},
+        )
+
+        self.assertEqual(response.status_code, 400)
 
     @patch("app.routes.assistant_routes.requests.get")
     @patch("app.routes.assistant_routes.process_user_message")
-    def test_authenticated_request_uses_jwt_identity_not_body_user_id(
+    def test_authenticated_request_uses_jwt_identity_and_conversation_id(
         self, process_message, auth_profile
     ):
         process_message.return_value = {
@@ -46,16 +71,20 @@ class AssistantChatIdentityTests(unittest.TestCase):
             "model_version": "rule_v4",
         }
         auth_profile.return_value = Mock(status_code=200)
+        conversation_id = "123e4567-e89b-42d3-a456-426614174001"
 
         response = self.client.post(
             "/api/v1/assistant/chat",
-            json={"user_id": 9876, "message": "Show my orders"},
+            json={
+                "user_id": 9876,
+                "message": "Show my orders",
+                "conversation_id": conversation_id,
+            },
             headers=self.headers("123"),
         )
 
         self.assertEqual(response.status_code, 200)
-        process_message.assert_called_once_with(123, "Show my orders")
-
+        process_message.assert_called_once_with(123, "Show my orders", conversation_id)
 
     @patch("app.routes.assistant_routes.requests.get")
     @patch("app.routes.assistant_routes.process_user_message")

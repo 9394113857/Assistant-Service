@@ -8,19 +8,18 @@ class ChatSession(db.Model):
     # Primary key for each chat session
     id = db.Column(db.Integer, primary_key=True)
 
-    # User ID can be NULL for guest users
-    # Logged-in users will have a real user_id
+    # User ID is NULL for guest sessions and populated from a verified JWT
+    # for authenticated sessions.
     user_id = db.Column(db.Integer, nullable=True)
 
-    # Timestamp when session was created
+    # Opaque UUID supplied by the client for one chat-widget conversation.
+    # Nullable to preserve all historical sessions created before this change.
+    conversation_id = db.Column(db.String(36), nullable=True, unique=True, index=True)
+
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
-    # Relationship with chat messages
     messages = db.relationship(
         "ChatMessage",
         backref="session",
         lazy=True
     )
-
-# flask db migrate -m "allow guest chat sessions"    
-# flask db upgrade

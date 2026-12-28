@@ -1,6 +1,8 @@
 import logging
 from uuid import uuid4
 
+from sqlalchemy.exc import IntegrityError
+
 from app.extensions import db
 from app.models.chat_session import ChatSession
 from app.models.chat_message import ChatMessage
@@ -43,6 +45,32 @@ def guest_login_message(intent):
     return None
 
 
+def _resolve_chat_session(user_id, conversation_id):
+    """Find or create an identity-scoped session, tolerating concurrent first turns."""
+    session = ChatSession.query.filter_by(conversation_id=conversation_id).first()
+
+    if session is not None:
+        if session.user_id != user_id:
+            raise PermissionError("Conversation does not belong to this identity.")
+        return session
+
+    session = ChatSession(user_id=user_id, conversation_id=conversation_id)
+    db.session.add(session)
+    try:
+        db.session.commit()
+        return session
+    except IntegrityError:
+        # Another request may have created the same conversation between our
+        # lookup and insert. Roll back before reloading the winning row.
+        db.session.rollback()
+        session = ChatSession.query.filter_by(conversation_id=conversation_id).first()
+        if session is None:
+            raise
+        if session.user_id != user_id:
+            raise PermissionError("Conversation does not belong to this identity.")
+        return session
+
+
 def process_user_message(user_id, message, conversation_id=None):
     message = (message or "").strip()
     if not message:
@@ -54,19 +82,10 @@ def process_user_message(user_id, message, conversation_id=None):
             "detection_source": "rule",
         }
 
-    # Each browser chat widget supplies an opaque UUID. Session lookup is
-    # scoped by that UUID, then ownership is checked against the JWT identity.
-    # Legacy sessions without conversation_id are never selected as fallbacks.
+    # A conversation UUID is the session key. Never fall back to the shared
+    # legacy NULL-user guest session: that would mix unrelated guest contexts.
     conversation_id = conversation_id or str(uuid4())
-    session = ChatSession.query.filter_by(conversation_id=conversation_id).first()
-
-    if session is not None and session.user_id != user_id:
-        raise PermissionError("Conversation does not belong to this identity.")
-
-    if session is None:
-        session = ChatSession(user_id=user_id, conversation_id=conversation_id)
-        db.session.add(session)
-        db.session.commit()
+    session = _resolve_chat_session(user_id, conversation_id)
 
     recent_messages = (
         ChatMessage.query

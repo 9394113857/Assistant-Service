@@ -1,4 +1,5 @@
 import logging
+from uuid import uuid4
 
 from app.extensions import db
 from app.models.chat_session import ChatSession
@@ -42,7 +43,7 @@ def guest_login_message(intent):
     return None
 
 
-def process_user_message(user_id, message):
+def process_user_message(user_id, message, conversation_id=None):
     message = (message or "").strip()
     if not message:
         return {
@@ -53,15 +54,17 @@ def process_user_message(user_id, message):
             "detection_source": "rule",
         }
 
-    session = (
-        ChatSession.query
-        .filter_by(user_id=user_id)
-        .order_by(ChatSession.created_at.desc())
-        .first()
-    )
+    # Each browser chat widget supplies an opaque UUID. Session lookup is
+    # scoped by that UUID, then ownership is checked against the JWT identity.
+    # Legacy sessions without conversation_id are never selected as fallbacks.
+    conversation_id = conversation_id or str(uuid4())
+    session = ChatSession.query.filter_by(conversation_id=conversation_id).first()
 
-    if not session:
-        session = ChatSession(user_id=user_id)
+    if session is not None and session.user_id != user_id:
+        raise PermissionError("Conversation does not belong to this identity.")
+
+    if session is None:
+        session = ChatSession(user_id=user_id, conversation_id=conversation_id)
         db.session.add(session)
         db.session.commit()
 
@@ -128,4 +131,5 @@ def process_user_message(user_id, message):
         "detection_source": detection_source,
         "products": products,
         "related_products": related_products,
+        "conversation_id": conversation_id,
     }

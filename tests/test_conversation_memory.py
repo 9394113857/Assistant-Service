@@ -30,9 +30,7 @@ class ConversationMemoryTests(unittest.TestCase):
 
     def test_extracts_interest_from_common_shopping_phrases(self):
         self.assertEqual(
-            extract_conversation_profile([
-                "user: I want to buy a smartphone.",
-            ]),
+            extract_conversation_profile(["user: I want to buy a smartphone."]),
             {"interest": "smartphone"},
         )
 
@@ -40,6 +38,23 @@ class ConversationMemoryTests(unittest.TestCase):
         self.assertEqual(
             answer_profile_question(
                 "What am I looking for?",
+                ["user: I'm looking for a gaming laptop."],
+            ),
+            "From our conversation, you're looking for gaming laptop.",
+        )
+
+    def test_preserves_decimal_product_specifications(self):
+        self.assertEqual(
+            extract_conversation_profile([
+                "user: I'm looking for a 15.6-inch laptop."
+            ]),
+            {"interest": "15.6-inch laptop"},
+        )
+
+    def test_recognizes_current_tense_product_prefixed_recall_question(self):
+        self.assertEqual(
+            answer_profile_question(
+                "What product am I looking for?",
                 ["user: I'm looking for a gaming laptop."],
             ),
             "From our conversation, you're looking for gaming laptop.",

@@ -92,6 +92,8 @@ def answer_profile_question(message, previous_messages):
     if asks_budget:
         details.append(f"your budget is {profile['budget']}" if profile.get("budget") else "you haven't shared your budget yet")
 
-    if len(details) > 1:
+    if len(details) == 2:
+        return f"From our conversation, {details[0]} and {details[1]}."
+    if len(details) > 2:
         return f"From our conversation, {', '.join(details[:-1])}, and {details[-1]}."
     return f"From our conversation, {details[0]}."

@@ -11,6 +11,7 @@ from flask_cors import CORS
 
 # ✅ IMPORTANT: Import models so Alembic detects them
 from .models.chat_session import ChatSession
+from .models.guest_conversation_owner import GuestConversationOwner
 from .models.chat_message import ChatMessage
 from .models.assistant_training_log import AssistantTrainingLog
 from .models.ml_lab_session import MlLabSession

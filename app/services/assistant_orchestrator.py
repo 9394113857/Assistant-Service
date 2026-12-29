@@ -15,6 +15,8 @@ from app.services.followup_resolver import resolve_followup
 from app.services.conversation_memory import (
     answer_profile_question,
     build_profile_product_query,
+    build_shopping_onboarding_response,
+    extract_conversation_profile,
 )
 from app.services.tool_router import get_chat_product_cards, handle_product_request
 
@@ -136,6 +138,9 @@ def process_user_message(user_id, message, conversation_id=None, guest_owner_id=
 
     memory_reply = answer_profile_question(message, conversation_context)
     profile_product_query = build_profile_product_query(message, conversation_context)
+    onboarding_reply, follow_up_suggestions = build_shopping_onboarding_response(
+        message, conversation_context
+    )
     guest_reply = guest_login_message(intent) if user_id is None else None
     if memory_reply and profile_product_query:
         # Profile-based catalogue discovery is public and uses the same live
@@ -145,6 +150,16 @@ def process_user_message(user_id, message, conversation_id=None, guest_owner_id=
         assistant_reply = f"{memory_reply}\n\n{catalogue_reply}"
     elif memory_reply:
         assistant_reply = memory_reply
+    elif onboarding_reply:
+        profile = extract_conversation_profile(
+            conversation_context + [f"user: {message}"]
+        )
+        assistant_reply = onboarding_reply
+        if profile.get("interest") and profile.get("budget"):
+            catalogue_reply = handle_product_request(
+                f"Show me {profile['interest']} within {profile['budget']}"
+            )
+            assistant_reply = f"{onboarding_reply}\n\n{catalogue_reply}"
     elif guest_reply:
         assistant_reply = guest_reply
     else:
@@ -175,5 +190,6 @@ def process_user_message(user_id, message, conversation_id=None, guest_owner_id=
         "detection_source": detection_source,
         "products": products,
         "related_products": related_products,
+        "follow_up_suggestions": follow_up_suggestions,
         "conversation_id": conversation_id,
     }

@@ -149,6 +149,70 @@ class ConversationMemoryTests(unittest.TestCase):
             {},
         )
 
+    def test_extracts_budget_from_natural_initial_shopping_intro(self):
+        history = [
+            "user: Hi! My name is Raghu. I'm looking for a gaming laptop with a budget of ₹60,000."
+        ]
+        self.assertEqual(
+            extract_conversation_profile(history),
+            {"name": "Raghu", "interest": "gaming laptop", "budget": "₹60,000"},
+        )
+
+    def test_onboarding_acknowledges_complete_profile_and_offers_next_actions(self):
+        from app.services.conversation_memory import build_shopping_onboarding_response
+
+        response, suggestions = build_shopping_onboarding_response(
+            "Hi! My name is Raghu. I'm looking for a gaming laptop with a budget of ₹60,000.",
+            [],
+        )
+        self.assertIn("Raghu", response)
+        self.assertIn("gaming laptop", response)
+        self.assertIn("₹60,000", response)
+        self.assertTrue(any(item["message"].startswith("Find gaming laptop") for item in suggestions))
+
+    def test_onboarding_asks_only_for_budget_when_category_is_known(self):
+        from app.services.conversation_memory import build_shopping_onboarding_response
+
+        response, suggestions = build_shopping_onboarding_response(
+            "I'm looking for a gaming laptop.",
+            [],
+        )
+        self.assertIn("maximum budget", response)
+        self.assertTrue(all("budget" in item["message"].lower() for item in suggestions))
+
+    def test_onboarding_asks_only_for_category_when_budget_is_known(self):
+        from app.services.conversation_memory import build_shopping_onboarding_response
+
+        response, suggestions = build_shopping_onboarding_response(
+            "My budget is ₹60,000.",
+            [],
+        )
+        self.assertIn("what type of product", response.lower())
+        self.assertTrue(any("gaming laptop" in item["message"].lower() for item in suggestions))
+
+    def test_profile_recall_understands_shopping_category_and_current_budget(self):
+        history = [
+            "user: Hi! My name is Raghu. I'm looking for a gaming laptop with a budget of ₹60,000."
+        ]
+        response = answer_profile_question(
+            "Before showing products, tell me my name, shopping category, and current budget.",
+            history,
+        )
+        self.assertIn("Raghu", response)
+        self.assertIn("gaming laptop", response)
+        self.assertIn("₹60,000", response)
+        self.assertNotIn("haven't shared your budget", response)
+
+    def test_budget_disclosure_with_actionable_catalogue_request_skips_onboarding(self):
+        from app.services.conversation_memory import build_shopping_onboarding_response
+
+        response, suggestions = build_shopping_onboarding_response(
+            "My budget is ₹50,000; show me laptops",
+            [],
+        )
+        self.assertIsNone(response)
+        self.assertEqual(suggestions, [])
+
 
 if __name__ == "__main__":
     unittest.main()

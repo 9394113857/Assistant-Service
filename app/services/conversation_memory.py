@@ -6,12 +6,13 @@ _NAME_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _BUDGET_PATTERN = re.compile(
-    r"\bmy budget is\s*(?:₹\s*|INR\s*)?([\d,]+(?:\.\d+)?)\s*(k|lakh|lakhs)?",
+    r"\b(?:my\s+)?budget\s*(?:is|of|:)?\s*(?:₹\s*|INR\s*)?([\d,]+(?:\.\d+)?)\s*(k|lakh|lakhs)?"
+    r"|\bwith\s+a\s+budget\s+of\s*(?:₹\s*|INR\s*)?([\d,]+(?:\.\d+)?)\s*(k|lakh|lakhs)?",
     re.IGNORECASE,
 )
 # A decimal point between digits is part of a product specification (15.6-inch),
 # not the end of the shopping-interest phrase.
-_INTEREST_END = r"(?=[!?;]|,(?!\d)|\.(?!\d)|\s+and\s+my\s+(?:budget|name)\b|$)"
+_INTEREST_END = r"(?=[!?;]|,(?!\d)|\.(?!\d)|\s+and\s+my\s+(?:budget|name)\b|\s+with\s+a\s+budget\b|$)"
 _INTEREST_PATTERNS = (
     re.compile(r"\b(?:i am|i'm|im) looking for\s+(.+?)" + _INTEREST_END, re.IGNORECASE),
     re.compile(
@@ -62,8 +63,10 @@ def extract_conversation_profile(previous_messages):
 
         budget_match = _BUDGET_PATTERN.search(text)
         if budget_match:
-            amount = float(budget_match.group(1).replace(",", ""))
-            unit = (budget_match.group(2) or "").lower()
+            amount_text = budget_match.group(1) or budget_match.group(3)
+            unit_text = budget_match.group(2) or budget_match.group(4)
+            amount = float(amount_text.replace(",", ""))
+            unit = (unit_text or "").lower()
             if unit == "k":
                 amount *= 1000
             elif unit in {"lakh", "lakhs"}:
@@ -81,14 +84,89 @@ def extract_conversation_profile(previous_messages):
     return profile
 
 
+def build_shopping_onboarding_response(message, previous_messages):
+    """Acknowledge explicit shopping details and ask only for missing essentials."""
+    current_profile = extract_conversation_profile([f"user: {message}"])
+    if not any(current_profile.get(key) for key in ("name", "interest", "budget")):
+        return None, []
+
+    # A budget disclosure attached to an explicit catalogue request must not
+    # divert the shopper into onboarding; let product discovery handle it.
+    has_catalogue_action = bool(re.search(
+        r"\b(show|find|search|browse|list|recommend|display|get)\b",
+        message or "",
+        re.IGNORECASE,
+    )) and bool(re.search(
+        r"\b(products?|laptops?|phones?|mobiles?|smartphones?|headphones?|earbuds?|tablets?|tvs?|cameras?|monitors?|printers?)\b",
+        message or "",
+        re.IGNORECASE,
+    ))
+    if has_catalogue_action:
+        return None, []
+
+    current_context = list(previous_messages or []) + [f"user: {message}"]
+    profile = extract_conversation_profile(current_context)
+
+    name = profile.get("name")
+    interest = profile.get("interest")
+    budget = profile.get("budget")
+    if interest and budget:
+        greeting = f"Hi {name}! " if name else "Great! "
+        response = (
+            f"{greeting}You're looking for {interest}, and your budget is {budget}. "
+            "I'll keep both in mind while we explore matching products."
+        )
+        return response, [
+            {"label": "Show matching products", "message": f"Find {interest} within {budget}"},
+            {"label": "Change my budget", "message": "I want to change my budget"},
+            {"label": "Explore another category", "message": "I want to explore another product category"},
+        ]
+
+    if interest:
+        greeting = f"Nice to meet you, {name}! " if name else "I'd be happy to help! "
+        return (
+            f"{greeting}You're looking for {interest}. What's your maximum budget?",
+            [
+                {"label": "Under ₹30,000", "message": "My budget is ₹30,000"},
+                {"label": "Under ₹60,000", "message": "My budget is ₹60,000"},
+                {"label": "Under ₹1,00,000", "message": "My budget is ₹1 lakh"},
+            ],
+        )
+
+    if budget:
+        greeting = f"Thanks, {name}! " if name else "Got it! "
+        return (
+            f"{greeting}Your maximum budget is {budget}. What type of product are you shopping for?",
+            [
+                {"label": "Gaming laptop", "message": "I'm looking for a gaming laptop"},
+                {"label": "Smartphone", "message": "I'm looking for a smartphone"},
+                {"label": "Headphones", "message": "I'm looking for headphones"},
+            ],
+        )
+
+    greeting = f"Nice to meet you, {name}! " if name else "I'd love to help you shop! "
+    return (
+        f"{greeting}What product or category are you interested in, and what's your budget?",
+        [
+            {"label": "Gaming laptop", "message": "I'm looking for a gaming laptop"},
+            {"label": "Smartphone", "message": "I'm looking for a smartphone"},
+            {"label": "Browse products", "message": "Show me all products"},
+        ],
+    )
+
+
 def answer_profile_question(message, previous_messages):
     """Answer explicit profile-recall questions without inventing missing details."""
     text = (message or "").strip()
     asks_name = bool(_NAME_QUESTION.search(text))
-    asks_budget = bool(_BUDGET_QUESTION.search(text)) or (
+    asks_budget = bool(_BUDGET_QUESTION.search(text)) or bool(
+        re.search(r"\bcurrent\s+budget\b", text, re.IGNORECASE)
+    ) or (
         asks_name and bool(re.search(r"\band\s+(?:my\s+)?budget\b", text, re.IGNORECASE))
     )
-    asks_interest = bool(_INTEREST_QUESTION.search(text)) or (
+    asks_interest = bool(_INTEREST_QUESTION.search(text)) or bool(
+        re.search(r"\bshopping\s+categor(?:y|ies)\b", text, re.IGNORECASE)
+    ) or (
         bool(re.search(r"\bwhat am i\b", text, re.IGNORECASE))
         and bool(re.search(r"\blooking for\b", text, re.IGNORECASE))
     )

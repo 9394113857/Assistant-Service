@@ -363,7 +363,7 @@ def handle_product_request(message=""):
             # product-name request when the shopper specifies "gaming laptop".
             has_specific_modifier = any(
                 re.search(
-                    r"\\b" + re.escape(modifier) + r"\\s+" + re.escape(normalized_name) + r"\\b",
+                    r"\b" + re.escape(modifier) + r"\s+" + re.escape(normalized_name) + r"\b",
                     normalized_message,
                 )
                 for modifier in specific_category_modifiers

@@ -6,6 +6,7 @@ Create Date: 2026-12-29
 """
 from alembic import op
 import sqlalchemy as sa
+from uuid import uuid4
 
 revision = "20261229_0002"
 down_revision = "20261228_0001"
@@ -33,7 +34,22 @@ def upgrade():
         "chat_sessions", "guest_conversation_owners", ["guest_owner_id"], ["id"],
         ondelete="SET NULL",
     )
-    op.execute("UPDATE chat_sessions SET updated_at = created_at WHERE updated_at IS NULL")
+    bind = op.get_bind()
+    bind.execute(sa.text(
+        "UPDATE chat_sessions SET updated_at = COALESCE(created_at, CURRENT_TIMESTAMP) "
+        "WHERE updated_at IS NULL"
+    ))
+    # Authenticated legacy sessions are safe to expose in history because
+    # ownership comes from their existing user_id. Legacy guest rows remain
+    # unowned and therefore stay excluded until a secure guest credential exists.
+    legacy_authenticated = bind.execute(sa.text(
+        "SELECT id FROM chat_sessions WHERE user_id IS NOT NULL AND conversation_id IS NULL"
+    )).fetchall()
+    for row in legacy_authenticated:
+        bind.execute(
+            sa.text("UPDATE chat_sessions SET conversation_id = :conversation_id WHERE id = :id"),
+            {"conversation_id": str(uuid4()), "id": row.id},
+        )
     op.alter_column("chat_sessions", "updated_at", nullable=False)
     op.create_index("ix_chat_sessions_user_updated", "chat_sessions", ["user_id", "updated_at", "id"])
     op.create_index("ix_chat_sessions_guest_owner_updated", "chat_sessions", ["guest_owner_id", "updated_at", "id"])

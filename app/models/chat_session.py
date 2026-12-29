@@ -15,7 +15,7 @@ class ChatSession(db.Model):
     # Opaque UUID identifies one conversation; it is never an auth credential.
     conversation_id = db.Column(db.String(36), nullable=True, unique=True, index=True)
     title = db.Column(db.String(120), nullable=True)
-    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
     archived_at = db.Column(db.DateTime, nullable=True)
     deleted_at = db.Column(db.DateTime, nullable=True)

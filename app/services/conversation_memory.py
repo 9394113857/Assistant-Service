@@ -6,7 +6,7 @@ _NAME_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _BUDGET_PATTERN = re.compile(
-    r"\b(?:my\s+)?budget\s*(?:is|of|:)?\s*(?:₹\s*|INR\s*)?([\d,]+(?:\.\d+)?)\s*(k|lakh|lakhs)?"
+    r"\b(?:my\s+)?budget\s*(?:is|of|to|:)?\s*(?:₹\s*|INR\s*)?([\d,]+(?:\.\d+)?)\s*(k|lakh|lakhs)?"
     r"|\bwith\s+a\s+budget\s+of\s*(?:₹\s*|INR\s*)?([\d,]+(?:\.\d+)?)\s*(k|lakh|lakhs)?",
     re.IGNORECASE,
 )
@@ -87,8 +87,29 @@ def extract_conversation_profile(previous_messages):
 def build_shopping_onboarding_response(message, previous_messages):
     """Acknowledge explicit shopping details and ask only for missing essentials."""
     current_profile = extract_conversation_profile([f"user: {message}"])
-    if not any(current_profile.get(key) for key in ("name", "interest", "budget")):
+    next_step_request = bool(re.search(
+        r"\b(what|how)\b.*\b(next|recommend|suggest|do now)\b|\bwhat would you recommend\b|\bwhat should i do next\b",
+        message or "",
+        re.IGNORECASE,
+    ))
+    if not any(current_profile.get(key) for key in ("name", "interest", "budget")) and not next_step_request:
         return None, []
+
+    current_context = list(previous_messages or []) + [f"user: {message}"]
+    profile = extract_conversation_profile(current_context)
+    if next_step_request and (profile.get("interest") or profile.get("budget")):
+        interest = profile.get("interest", "products")
+        budget = profile.get("budget")
+        budget_text = f" within {budget}" if budget else ""
+        greeting = f"Based on what you've shared, you're exploring {interest}{budget_text}. "
+        return (
+            greeting + "I'd suggest starting with products that match your requirements, then checking their specifications and available alternatives.",
+            [
+                {"label": "Show matching products", "message": f"Show me {interest}{budget_text}"},
+                {"label": "Explore alternatives", "message": f"Find alternatives to {interest}{budget_text}"},
+                {"label": "Update my budget", "message": "I want to increase my budget"},
+            ],
+        )
 
     # A budget disclosure attached to an explicit catalogue request must not
     # divert the shopper into onboarding; let product discovery handle it.
@@ -103,9 +124,6 @@ def build_shopping_onboarding_response(message, previous_messages):
     ))
     if has_catalogue_action:
         return None, []
-
-    current_context = list(previous_messages or []) + [f"user: {message}"]
-    profile = extract_conversation_profile(current_context)
 
     name = profile.get("name")
     interest = profile.get("interest")
@@ -160,12 +178,12 @@ def answer_profile_question(message, previous_messages):
     text = (message or "").strip()
     asks_name = bool(_NAME_QUESTION.search(text))
     asks_budget = bool(_BUDGET_QUESTION.search(text)) or bool(
-        re.search(r"\bcurrent\s+budget\b", text, re.IGNORECASE)
+        re.search(r"\b(?:current|latest|maximum|max)\s+budget\b", text, re.IGNORECASE)
     ) or (
         asks_name and bool(re.search(r"\band\s+(?:my\s+)?budget\b", text, re.IGNORECASE))
     )
     asks_interest = bool(_INTEREST_QUESTION.search(text)) or bool(
-        re.search(r"\bshopping\s+categor(?:y|ies)\b", text, re.IGNORECASE)
+        re.search(r"\bshopping\s+categor(?:y|ies)\b|\bwhich\s+product\s+categor(?:y|ies)\s+(?:am|was)\s+i\s+interested\s+in\b|\b(?:what|which)\s+(?:[a-z0-9-]+\s+)?(?:laptops?|phones?|mobiles?|smartphones?|tablets?|computers?)\s+(?:was|were|am)\s+i\s+looking\s+for\b", text, re.IGNORECASE)
     ) or (
         bool(re.search(r"\bwhat am i\b", text, re.IGNORECASE))
         and bool(re.search(r"\blooking for\b", text, re.IGNORECASE))

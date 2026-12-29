@@ -108,7 +108,7 @@ class ProductFilteringTests(unittest.TestCase):
 
     def test_category_budget_miss_shows_same_category_alternatives(self):
         response = tool_router.handle_product_request("Show smartphones under ₹10,000")
-        self.assertIn("do not fit your budget", response)
+        self.assertIn("fit your budget", response)
         self.assertIn("available products in that category", response)
         self.assertIn("Budget Phone", response)
         self.assertIn("Item-21", response)

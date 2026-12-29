@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from app.services import tool_router
+from app.intents.product_handler import ProductHandler
 
 
 class FakeResponse:
@@ -239,6 +240,24 @@ class ProductFilteringTests(unittest.TestCase):
         self.assertNotIn("\\n- Laptop |", response)
         self.assertNotIn("Item-21", response)
 
+
+
+    def test_comparison_request_shows_catalogue_options_when_named_products_are_missing(self):
+        with patch(
+            "app.intents.product_handler.detect_intent",
+            return_value=("product_compare", 0.93, "rule"),
+        ), patch(
+            "app.intents.product_handler.handle_product_request",
+            return_value="Here are the matching products:\\n- Gaming Laptop Pro | Price: ₹75,000",
+        ) as catalogue:
+            response = ProductHandler().handle(
+                None,
+                "Compare available gaming laptop options within ₹80,000",
+            )
+
+        self.assertIn("Side-by-side product comparison is not available", response)
+        self.assertIn("Gaming Laptop Pro", response)
+        catalogue.assert_called_once()
 
 
 if __name__ == "__main__":

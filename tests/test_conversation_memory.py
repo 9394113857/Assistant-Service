@@ -214,5 +214,50 @@ class ConversationMemoryTests(unittest.TestCase):
         self.assertEqual(suggestions, [])
 
 
+    def test_updates_budget_from_increase_budget_to_phrase(self):
+        history = [
+            "user: My name is Raghu. I'm looking for a gaming laptop with a budget of ₹60,000.",
+            "user: I can increase my budget to ₹80,000.",
+        ]
+        self.assertEqual(
+            extract_conversation_profile(history),
+            {"name": "Raghu", "interest": "gaming laptop", "budget": "₹80,000"},
+        )
+
+    def test_recalls_latest_maximum_budget_and_category_question(self):
+        history = [
+            "user: My name is Raghu. I'm looking for a gaming laptop with a budget of ₹60,000.",
+            "user: I can increase my budget to ₹80,000.",
+        ]
+        response = answer_profile_question(
+            "What is my name, which product category am I interested in, and what is my latest budget?",
+            history,
+        )
+        self.assertIn("Raghu", response)
+        self.assertIn("gaming laptop", response)
+        self.assertIn("₹80,000", response)
+
+    def test_recalls_laptop_from_natural_what_laptop_question(self):
+        history = ["user: I'm looking for a gaming laptop with a budget of ₹80,000."]
+        response = answer_profile_question(
+            "Do you remember what laptop I was looking for earlier?",
+            history,
+        )
+        self.assertIn("gaming laptop", response)
+        self.assertNotIn("₹", response)
+
+    def test_recommends_relevant_next_steps_from_existing_profile(self):
+        from app.services.conversation_memory import build_shopping_onboarding_response
+
+        response, suggestions = build_shopping_onboarding_response(
+            "What would you recommend I do next?",
+            ["user: My name is Raghu. I'm looking for a gaming laptop with a budget of ₹80,000."],
+        )
+        self.assertIn("gaming laptop", response)
+        self.assertIn("₹80,000", response)
+        self.assertTrue(any("gaming laptop" in item["message"] for item in suggestions))
+
+
+
 if __name__ == "__main__":
     unittest.main()

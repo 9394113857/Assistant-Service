@@ -121,8 +121,8 @@ def build_profile_product_query(message, previous_messages):
     """
     text = (message or "").strip()
     asks_interest = bool(_INTEREST_QUESTION.search(text)) or (
-        bool(re.search(r"\\bwhat am i\\b", text, re.IGNORECASE))
-        and bool(re.search(r"\\b(?:looking for|shopping for)\\b", text, re.IGNORECASE))
+        bool(re.search(r"\bwhat am i\b", text, re.IGNORECASE))
+        and bool(re.search(r"\b(?:looking for|shopping for)\b", text, re.IGNORECASE))
     )
     if not asks_interest:
         return None

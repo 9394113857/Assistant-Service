@@ -1,6 +1,9 @@
 import base64
 from datetime import datetime
 
+from sqlalchemy import func
+
+from app.extensions import db
 from app.models.chat_message import ChatMessage
 from app.models.chat_session import ChatSession
 
@@ -40,26 +43,32 @@ def _page_size(value, default=DEFAULT_PAGE_SIZE, maximum=MAX_PAGE_SIZE):
 def list_conversations(user_id=None, guest_owner_id=None, limit=None, cursor=None):
     size = _page_size(limit)
     decoded = _decode_cursor(cursor)
-    query = ChatSession.query.filter(
-        ChatSession.deleted_at.is_(None),
-        ChatSession.conversation_id.is_not(None),
+    query = (
+        db.session.query(ChatSession, func.count(ChatMessage.id))
+        .outerjoin(ChatMessage, ChatMessage.session_id == ChatSession.id)
+        .filter(
+            ChatSession.deleted_at.is_(None),
+            ChatSession.conversation_id.is_not(None),
+        )
     )
     query = query.filter(ChatSession.user_id == user_id) if user_id is not None else query.filter(ChatSession.guest_owner_id == guest_owner_id)
     if decoded:
         timestamp, row_id = decoded
         query = query.filter((ChatSession.updated_at < timestamp) | ((ChatSession.updated_at == timestamp) & (ChatSession.id < row_id)))
-    rows = query.order_by(ChatSession.updated_at.desc(), ChatSession.id.desc()).limit(size + 1).all()
+    rows = query.group_by(ChatSession.id).order_by(
+        ChatSession.updated_at.desc(), ChatSession.id.desc()
+    ).limit(size + 1).all()
     has_more = len(rows) > size
     rows = rows[:size]
-    next_cursor = _encode_cursor(rows[-1].updated_at, rows[-1].id) if has_more and rows else None
+    next_cursor = _encode_cursor(rows[-1][0].updated_at, rows[-1][0].id) if has_more and rows else None
     return [{
-        "conversation_id": row.conversation_id,
-        "title": row.title or "New conversation",
-        "created_at": row.created_at.isoformat() if row.created_at else None,
-        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
-        "archived": row.archived_at is not None,
-        "message_count": len(row.messages),
-    } for row in rows], next_cursor, has_more
+        "conversation_id": session.conversation_id,
+        "title": session.title or "New conversation",
+        "created_at": session.created_at.isoformat() if session.created_at else None,
+        "updated_at": session.updated_at.isoformat() if session.updated_at else None,
+        "archived": session.archived_at is not None,
+        "message_count": message_count,
+    } for session, message_count in rows], next_cursor, has_more
 
 
 def get_conversation(user_id=None, guest_owner_id=None, conversation_id=None):

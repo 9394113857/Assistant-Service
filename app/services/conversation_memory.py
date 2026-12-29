@@ -34,7 +34,7 @@ _NAME_QUESTION = re.compile(
 )
 _BUDGET_QUESTION = re.compile(
     r"\b(?:what(?:'s| is)|tell me|remember)\s+(?:my\s+)?budget\b|"
-    r"\bmy budget\b|\bbudget i (?:mentioned|shared)\b|"
+    r"\bbudget i (?:mentioned|shared)\b|"
     r"\bhow much (?:can|do) i spend\b",
     re.IGNORECASE,
 )

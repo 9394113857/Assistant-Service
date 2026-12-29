@@ -136,8 +136,11 @@ def process_user_message(user_id, message, conversation_id=None, guest_owner_id=
     if confidence_score is None or confidence_score < CONFIDENCE_THRESHOLD:
         intent = "unknown"
 
-    memory_reply = answer_profile_question(message, conversation_context)
-    profile_product_query = build_profile_product_query(message, conversation_context)
+    # Include the current user turn: it has already been persisted, but the
+    # in-memory context above intentionally contains only prior turns.
+    current_turn_context = conversation_context + [f"user: {message}"]
+    memory_reply = answer_profile_question(message, current_turn_context)
+    profile_product_query = build_profile_product_query(message, current_turn_context)
     onboarding_reply, follow_up_suggestions = build_shopping_onboarding_response(
         message, conversation_context
     )

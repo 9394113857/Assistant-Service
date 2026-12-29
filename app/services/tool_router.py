@@ -94,7 +94,24 @@ def _matches_product_query(product, message, catalog_categories=None):
     # as primary products (for example, a phone case in a smartphone search).
     requested_family = _major_product_family({"name": text})
     if requested_family:
-        return _major_product_family(product) == requested_family
+        # Preserve meaningful subcategory qualifiers such as "gaming" in
+        # "gaming laptop"; a generic laptop must not be presented as a gaming laptop.
+        product_details = " ".join(
+            str(product.get(field, "") or "")
+            for field in ("name", "category", "description")
+        ).lower()
+        specific_modifiers = {
+            "gaming", "business", "workstation", "ultrabook", "student",
+            "professional", "creator", "rugged",
+        }
+        requested_modifiers = {
+            word for word in re.findall(r"[a-z0-9]+", text)
+            if word in specific_modifiers
+        }
+        return (
+            _major_product_family(product) == requested_family
+            and requested_modifiers.issubset(set(re.findall(r"[a-z0-9]+", product_details)))
+        )
 
     if requested_aliases:
         return bool(product_words.intersection(requested_aliases))

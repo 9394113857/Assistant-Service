@@ -19,7 +19,6 @@ class ChatSession(db.Model):
         db.Integer,
         db.ForeignKey("guest_conversation_owners.id", ondelete="SET NULL"),
         nullable=True,
-        index=True,
     )
 
     messages = db.relationship("ChatMessage", backref="session", lazy=True)

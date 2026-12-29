@@ -170,7 +170,7 @@ class RuntimeMLIntentTests(unittest.TestCase):
         mock_handler_factory,
         mock_product_cards,
     ):
-        session = MagicMock(id=321, user_id=42)
+        session = MagicMock(id=321, user_id=42, guest_owner_id=None, deleted_at=None, title=None)
         mock_chat_session.query.filter_by.return_value.first.return_value = session
         mock_chat_message.query.filter_by.return_value.order_by.return_value.limit.return_value.all.return_value = []
         mock_detect.return_value = ("track_order", 0.88, "ml_five_intent_v1", "ml")

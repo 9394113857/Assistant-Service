@@ -55,6 +55,11 @@ class ConversationHistoryTests(unittest.TestCase):
         db.session.commit()
         self.assertIsNone(resolve_guest_conversation_owner(token))
 
+        owner.expires_at = datetime.utcnow() + timedelta(days=1)
+        owner.revoked_at = datetime.utcnow()
+        db.session.commit()
+        self.assertIsNone(resolve_guest_conversation_owner(token))
+
     def test_guest_history_requires_credential_and_hides_legacy_sessions(self):
         token, owner = self.guest_token()
         owned = self.make_guest_session(owner.id)
@@ -72,6 +77,40 @@ class ConversationHistoryTests(unittest.TestCase):
         self.assertEqual(len(payload["conversations"]), 1)
         self.assertEqual(payload["conversations"][0]["conversation_id"], owned.conversation_id)
         self.assertEqual(payload["conversations"][0]["message_count"], 2)
+
+    def test_conversation_cursor_is_stable_when_timestamps_match(self):
+        token, owner = self.guest_token()
+        timestamp = datetime.utcnow()
+        sessions = [
+            ChatSession(
+                user_id=None,
+                guest_owner_id=owner.id,
+                conversation_id=str(uuid4()),
+                title=f"Conversation {index}",
+                created_at=timestamp,
+                updated_at=timestamp,
+            )
+            for index in range(3)
+        ]
+        db.session.add_all(sessions)
+        db.session.commit()
+
+        from app.services.conversation_history import list_conversations
+        first, cursor, has_more = list_conversations(
+            guest_owner_id=owner.id, limit=2
+        )
+        second, next_cursor, has_more_after = list_conversations(
+            guest_owner_id=owner.id, limit=2, cursor=cursor
+        )
+        first_ids = {row["conversation_id"] for row in first}
+        second_ids = {row["conversation_id"] for row in second}
+
+        self.assertTrue(has_more)
+        self.assertFalse(has_more_after)
+        self.assertIsNone(next_cursor)
+        self.assertEqual(len(first), 2)
+        self.assertEqual(len(second), 1)
+        self.assertFalse(first_ids.intersection(second_ids))
 
     def test_guest_owner_cannot_read_or_mutate_another_owners_conversation(self):
         token_a, owner_a = self.guest_token()

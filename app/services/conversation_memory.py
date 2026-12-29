@@ -86,10 +86,12 @@ def extract_conversation_profile(previous_messages):
 
 def build_shopping_onboarding_response(message, previous_messages):
     """Acknowledge explicit shopping details and ask only for missing essentials."""
+    current_profile = extract_conversation_profile([f"user: {message}"])
+    if not any(current_profile.get(key) for key in ("name", "interest", "budget")):
+        return None, []
+
     current_context = list(previous_messages or []) + [f"user: {message}"]
     profile = extract_conversation_profile(current_context)
-    if not any(profile.get(key) for key in ("name", "interest", "budget")):
-        return None, []
 
     name = profile.get("name")
     interest = profile.get("interest")

@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime
 from uuid import uuid4
 
 from sqlalchemy.exc import IntegrityError
@@ -46,33 +47,39 @@ def guest_login_message(intent):
     return None
 
 
-def _resolve_chat_session(user_id, conversation_id):
-    """Find or create an identity-scoped session, tolerating concurrent first turns."""
+def _resolve_chat_session(user_id, conversation_id, guest_owner_id=None):
+    """Find or create a session bound to exactly one verified identity."""
     session = ChatSession.query.filter_by(conversation_id=conversation_id).first()
 
     if session is not None:
-        if session.user_id != user_id:
+        if session.user_id != user_id or session.guest_owner_id != guest_owner_id:
             raise PermissionError("Conversation does not belong to this identity.")
+        if session.deleted_at is not None:
+            raise PermissionError("Conversation is unavailable.")
         return session
 
-    session = ChatSession(user_id=user_id, conversation_id=conversation_id)
+    session = ChatSession(
+        user_id=user_id,
+        conversation_id=conversation_id,
+        guest_owner_id=guest_owner_id if user_id is None else None,
+    )
     db.session.add(session)
     try:
         db.session.commit()
         return session
     except IntegrityError:
-        # Another request may have created the same conversation between our
-        # lookup and insert. Roll back before reloading the winning row.
         db.session.rollback()
         session = ChatSession.query.filter_by(conversation_id=conversation_id).first()
         if session is None:
             raise
-        if session.user_id != user_id:
+        if session.user_id != user_id or session.guest_owner_id != guest_owner_id:
             raise PermissionError("Conversation does not belong to this identity.")
+        if session.deleted_at is not None:
+            raise PermissionError("Conversation is unavailable.")
         return session
 
 
-def process_user_message(user_id, message, conversation_id=None):
+def process_user_message(user_id, message, conversation_id=None, guest_owner_id=None):
     message = (message or "").strip()
     if not message:
         return {
@@ -86,7 +93,7 @@ def process_user_message(user_id, message, conversation_id=None):
     # A conversation UUID is the session key. Never fall back to the shared
     # legacy NULL-user guest session: that would mix unrelated guest contexts.
     conversation_id = conversation_id or str(uuid4())
-    session = _resolve_chat_session(user_id, conversation_id)
+    session = _resolve_chat_session(user_id, conversation_id, guest_owner_id)
 
     recent_messages = (
         ChatMessage.query
@@ -105,6 +112,10 @@ def process_user_message(user_id, message, conversation_id=None):
         role="user",
         message=message,
     ))
+    if not session.title:
+        first_line = next((line.strip() for line in message.splitlines() if line.strip()), "New conversation")
+        session.title = first_line[:117] + "..." if len(first_line) > 120 else first_line
+    session.updated_at = datetime.utcnow()
     db.session.commit()
 
     resolved_message = resolve_followup(message, conversation_context)

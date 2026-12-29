@@ -1,0 +1,55 @@
+"""add conversation history metadata and guest ownership
+
+Revision ID: 20261229_0002
+Revises: 20261228_0001
+Create Date: 2026-12-29
+"""
+from alembic import op
+import sqlalchemy as sa
+
+revision = "20261229_0002"
+down_revision = "20261228_0001"
+branch_labels = None
+depends_on = None
+
+
+def upgrade():
+    op.create_table(
+        "guest_conversation_owners",
+        sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column("token_hash", sa.String(length=64), nullable=False),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.Column("expires_at", sa.DateTime(), nullable=False),
+        sa.Column("revoked_at", sa.DateTime(), nullable=True),
+        sa.UniqueConstraint("token_hash", name="uq_guest_conversation_owners_token_hash"),
+    )
+    op.create_index("ix_guest_conversation_owners_token_hash", "guest_conversation_owners", ["token_hash"], unique=True)
+    op.add_column("chat_sessions", sa.Column("title", sa.String(length=120), nullable=True))
+    op.add_column("chat_sessions", sa.Column("updated_at", sa.DateTime(), nullable=True))
+    op.add_column("chat_sessions", sa.Column("archived_at", sa.DateTime(), nullable=True))
+    op.add_column("chat_sessions", sa.Column("deleted_at", sa.DateTime(), nullable=True))
+    op.add_column("chat_sessions", sa.Column("guest_owner_id", sa.Integer(), nullable=True))
+    op.create_foreign_key(
+        "fk_chat_sessions_guest_owner_id_guest_conversation_owners",
+        "chat_sessions", "guest_conversation_owners", ["guest_owner_id"], ["id"],
+        ondelete="SET NULL",
+    )
+    op.execute("UPDATE chat_sessions SET updated_at = created_at WHERE updated_at IS NULL")
+    op.alter_column("chat_sessions", "updated_at", nullable=False)
+    op.create_index("ix_chat_sessions_user_updated", "chat_sessions", ["user_id", "updated_at", "id"])
+    op.create_index("ix_chat_sessions_guest_owner_updated", "chat_sessions", ["guest_owner_id", "updated_at", "id"])
+    op.create_index("ix_chat_messages_session_created_id", "chat_messages", ["session_id", "created_at", "id"])
+
+
+def downgrade():
+    op.drop_index("ix_chat_messages_session_created_id", table_name="chat_messages")
+    op.drop_index("ix_chat_sessions_guest_owner_updated", table_name="chat_sessions")
+    op.drop_index("ix_chat_sessions_user_updated", table_name="chat_sessions")
+    op.drop_constraint("fk_chat_sessions_guest_owner_id_guest_conversation_owners", "chat_sessions", type_="foreignkey")
+    op.drop_column("chat_sessions", "guest_owner_id")
+    op.drop_column("chat_sessions", "deleted_at")
+    op.drop_column("chat_sessions", "archived_at")
+    op.drop_column("chat_sessions", "updated_at")
+    op.drop_column("chat_sessions", "title")
+    op.drop_index("ix_guest_conversation_owners_token_hash", table_name="guest_conversation_owners")
+    op.drop_table("guest_conversation_owners")

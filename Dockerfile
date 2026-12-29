@@ -17,4 +17,4 @@ COPY . .
 # If migration fails, the container fails closed instead of serving
 # requests against an outdated schema.
 # 7. Run the app with Gunicorn.
-CMD ["sh", "-c", "flask --app run:app db upgrade && exec gunicorn run:app -w 1 -b 0.0.0.0:$PORT --access-logfile - --error-logfile -"]
+CMD ["sh", "-c", "ASSISTANT_SKIP_BACKGROUND_WORKERS=1 flask --app run:app db upgrade && exec gunicorn run:app -w 1 -b 0.0.0.0:$PORT --access-logfile - --error-logfile -"]

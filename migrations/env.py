@@ -109,7 +109,7 @@ def run_migrations_online():
             # a rolling deploy. Serialize PostgreSQL migrations across them.
             if connection.dialect.name == "postgresql":
                 connection.execute(
-                    sa.text("SELECT pg_advisory_xact_lock(:lock_key)"),
+                    sa.text("SELECT pg_advisory_xact_lock(CAST(:lock_key AS BIGINT))"),
                     {"lock_key": 2026122902},
                 )
             context.run_migrations()

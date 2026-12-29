@@ -21,7 +21,6 @@ def upgrade():
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("expires_at", sa.DateTime(), nullable=False),
         sa.Column("revoked_at", sa.DateTime(), nullable=True),
-        sa.UniqueConstraint("token_hash", name="uq_guest_conversation_owners_token_hash"),
     )
     op.create_index("ix_guest_conversation_owners_token_hash", "guest_conversation_owners", ["token_hash"], unique=True)
     op.add_column("chat_sessions", sa.Column("title", sa.String(length=120), nullable=True))

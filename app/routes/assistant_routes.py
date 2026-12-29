@@ -567,7 +567,7 @@ def _owned_conversation(conversation_id):
     try:
         normalized_id = str(UUID(conversation_id))
     except (TypeError, ValueError, AttributeError):
-        return None
+        return jsonify({"error": "Conversation not found"}), 404
     identity, error = _conversation_identity()
     if error:
         return error

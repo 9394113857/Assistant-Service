@@ -97,6 +97,43 @@ class ConversationMemoryTests(unittest.TestCase):
             "₹120,000",
         )
 
+    def test_recalls_profile_from_refresh_style_shopping_question(self):
+        history = [
+            "user: Hi, my name is Raghu. I'm looking for a gaming laptop and my budget is ₹65,000.",
+        ]
+        question = "I'm back after refreshing! Do you remember my name, what I'm shopping for, and my budget?"
+        self.assertEqual(
+            answer_profile_question(question, history),
+            "From our conversation, your name is Raghu, you're looking for gaming laptop, and your budget is ₹65,000.",
+        )
+
+    def test_builds_public_catalogue_query_from_recalled_profile(self):
+        from app.services.conversation_memory import build_profile_product_query
+
+        history = [
+            "user: Hi, my name is Raghu. I'm looking for a gaming laptop and my budget is ₹65,000.",
+        ]
+        self.assertEqual(
+            build_profile_product_query(
+                "Do you remember what I'm shopping for?",
+                history,
+            ),
+            "Show me gaming laptop within ₹65,000",
+        )
+
+    def test_recalls_name_interest_and_budget_from_diagnostic_wording(self):
+        history = [
+            "user: My name is Raghu. I'm looking for a gaming laptop and my budget is ₹65,000.",
+        ]
+        question = (
+            "Please tell me the name I introduced myself with, the product category "
+            "I was shopping for, and the exact budget I mentioned."
+        )
+        self.assertEqual(
+            answer_profile_question(question, history),
+            "From our conversation, your name is Raghu, you're looking for gaming laptop, and your budget is ₹65,000.",
+        )
+
     def test_ignores_assistant_generated_profile_claims(self):
         self.assertEqual(
             extract_conversation_profile([

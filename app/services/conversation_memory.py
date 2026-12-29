@@ -93,11 +93,11 @@ def build_shopping_onboarding_response(message, previous_messages):
     # A budget disclosure attached to an explicit catalogue request must not
     # divert the shopper into onboarding; let product discovery handle it.
     has_catalogue_action = bool(re.search(
-        r"\\b(show|find|search|browse|list|recommend|display|get)\\b",
+        r"\b(show|find|search|browse|list|recommend|display|get)\b",
         message or "",
         re.IGNORECASE,
     )) and bool(re.search(
-        r"\\b(products?|laptops?|phones?|mobiles?|smartphones?|headphones?|earbuds?|tablets?|tvs?|cameras?|monitors?|printers?)\\b",
+        r"\b(products?|laptops?|phones?|mobiles?|smartphones?|headphones?|earbuds?|tablets?|tvs?|cameras?|monitors?|printers?)\b",
         message or "",
         re.IGNORECASE,
     ))

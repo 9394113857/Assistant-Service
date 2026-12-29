@@ -186,7 +186,7 @@ jobs:
         run: |
           python - <<'PY'
           import os
-          from sqlalchemy import inspect
+          from sqlalchemy import inspect, text
           from app import create_app
           from app.extensions import db
           from flask_migrate import upgrade
@@ -199,13 +199,13 @@ jobs:
               upgrade(directory="migrations", revision="20261228_0001")
               with db.engine.begin() as connection:
                   connection.execute(
-                      __import__("sqlalchemy").text(
+                      text(
                           "INSERT INTO chat_sessions (user_id, created_at, conversation_id) "
                           "VALUES (31415, CURRENT_TIMESTAMP, NULL)"
                       )
                   )
                   connection.execute(
-                      __import__("sqlalchemy").text(
+                      text(
                           "INSERT INTO chat_sessions (user_id, created_at, conversation_id) "
                           "VALUES (NULL, CURRENT_TIMESTAMP, NULL)"
                       )
@@ -213,7 +213,7 @@ jobs:
               upgrade(directory="migrations", revision="head")
               with db.engine.connect() as connection:
                   rows = connection.execute(
-                      __import__("sqlalchemy").text(
+                      text(
                           "SELECT user_id, conversation_id, updated_at FROM chat_sessions "
                           "ORDER BY id DESC LIMIT 2"
                       )

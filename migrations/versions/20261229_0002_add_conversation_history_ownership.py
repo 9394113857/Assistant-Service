@@ -50,6 +50,27 @@ def upgrade():
             sa.text("UPDATE chat_sessions SET conversation_id = :conversation_id WHERE id = :id"),
             {"conversation_id": str(uuid4()), "id": row.id},
         )
+    legacy_titles = bind.execute(sa.text("""
+        SELECT s.id, (
+            SELECT m.message FROM chat_messages m
+            WHERE m.session_id = s.id AND m.role = 'user'
+            ORDER BY m.created_at ASC, m.id ASC
+            LIMIT 1
+        ) AS first_message
+        FROM chat_sessions s
+        WHERE s.user_id IS NOT NULL AND s.title IS NULL
+    """)).fetchall()
+    for row in legacy_titles:
+        if row.first_message:
+            first_line = next(
+                (line.strip() for line in row.first_message.splitlines() if line.strip()),
+                "New conversation",
+            )
+            title = first_line[:117] + "..." if len(first_line) > 120 else first_line
+            bind.execute(
+                sa.text("UPDATE chat_sessions SET title = :title WHERE id = :id"),
+                {"title": title, "id": row.id},
+            )
     op.alter_column("chat_sessions", "updated_at", nullable=False)
     op.create_index("ix_chat_sessions_user_updated", "chat_sessions", ["user_id", "updated_at", "id"])
     op.create_index("ix_chat_sessions_guest_owner_updated", "chat_sessions", ["guest_owner_id", "updated_at", "id"])

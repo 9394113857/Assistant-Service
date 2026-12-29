@@ -108,9 +108,11 @@ def create_app(testing: bool = False, database_url: str | None = None):
     app.register_blueprint(assistant_bp, url_prefix="/api/v1/assistant")
     app.register_blueprint(ai_model_lab_bp, url_prefix="/api/v1/ml-lab")
 
-    # Start the DB-backed training poller only outside test mode.
-    from .services.ml_lab_training_worker import start_training_worker
-    start_training_worker(app)
+    # Keep the worker out of the one-shot migration process. The web
+    # process starts it normally after the schema has been upgraded.
+    if not testing and os.getenv("ASSISTANT_SKIP_BACKGROUND_WORKERS", "").lower() not in {"1", "true", "yes"}:
+        from .services.ml_lab_training_worker import start_training_worker
+        start_training_worker(app)
 
     # --------------------------
     # Build metadata and Health Check

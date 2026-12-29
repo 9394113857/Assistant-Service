@@ -184,7 +184,7 @@ def answer_profile_question(message, previous_messages):
         asks_name and bool(re.search(r"\band\s+(?:my\s+)?budget\b", text, re.IGNORECASE))
     )
     asks_interest = bool(_INTEREST_QUESTION.search(text)) or bool(
-        re.search(r"\bshopping\s+categor(?:y|ies)\b|\bwhich\s+product\s+categor(?:y|ies)\s+(?:am|was)\s+i\s+interested\s+in\b|\b(?:what|which)\s+(?:[a-z0-9-]+\s+)?(?:laptops?|phones?|mobiles?|smartphones?|tablets?|computers?)\s+(?:was|were|am)\s+i\s+looking\s+for\b", text, re.IGNORECASE)
+        re.search(r"\bshopping\s+categor(?:y|ies)\b|\bwhich\s+product\s+categor(?:y|ies)\s+(?:am|was)\s+i\s+interested\s+in\b|\b(?:what|which)\s+(?:[a-z0-9-]+\s+)?(?:laptops?|phones?|mobiles?|smartphones?|tablets?|computers?)\s+(?:(?:was|were|am)\s+i|i\s+(?:was|were|am))\s+looking\s+for\b", text, re.IGNORECASE)
     ) or (
         bool(re.search(r"\bwhat am i\b", text, re.IGNORECASE))
         and bool(re.search(r"\blooking for\b", text, re.IGNORECASE))

@@ -197,7 +197,30 @@ jobs:
               # Prove the new revision upgrades cleanly from the previous
               # production revision, without touching any shared database.
               upgrade(directory="migrations", revision="20261228_0001")
+              with db.engine.begin() as connection:
+                  connection.execute(
+                      __import__("sqlalchemy").text(
+                          "INSERT INTO chat_sessions (user_id, created_at, conversation_id) "
+                          "VALUES (31415, CURRENT_TIMESTAMP, NULL)"
+                      )
+                  )
+                  connection.execute(
+                      __import__("sqlalchemy").text(
+                          "INSERT INTO chat_sessions (user_id, created_at, conversation_id) "
+                          "VALUES (NULL, CURRENT_TIMESTAMP, NULL)"
+                      )
+                  )
               upgrade(directory="migrations", revision="head")
+              with db.engine.connect() as connection:
+                  rows = connection.execute(
+                      __import__("sqlalchemy").text(
+                          "SELECT user_id, conversation_id, updated_at FROM chat_sessions "
+                          "ORDER BY id DESC LIMIT 2"
+                      )
+                  ).fetchall()
+                  assert rows[0].user_id is None and rows[0].conversation_id is None
+                  assert rows[1].user_id == 31415 and rows[1].conversation_id
+                  assert rows[0].updated_at is not None and rows[1].updated_at is not None
               inspector = inspect(db.engine)
               assert "guest_conversation_owners" in inspector.get_table_names()
               columns = {column["name"] for column in inspector.get_columns("chat_sessions")}

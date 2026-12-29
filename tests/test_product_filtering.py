@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from app.services import tool_router
+from app.intents.product_handler import ProductHandler
 
 
 class FakeResponse:
@@ -218,6 +219,45 @@ class ProductFilteringTests(unittest.TestCase):
         products, related = tool_router.get_chat_product_cards(response)
         self.assertEqual(products, [])
         self.assertEqual(related, [])
+
+
+    def test_within_my_budget_phrase_is_parsed_as_inclusive_upper_bound(self):
+        bounds = tool_router._extract_price_bounds(
+            "Show me gaming laptops within my ₹60,000 budget"
+        )
+        self.assertEqual(bounds["upper"], 60000)
+        self.assertTrue(bounds["upper_inclusive"])
+
+    def test_budget_increase_phrase_is_parsed_as_new_upper_bound(self):
+        bounds = tool_router._extract_price_bounds(
+            "I can increase my budget to ₹80,000. Now show me gaming laptops"
+        )
+        self.assertEqual(bounds["upper"], 80000)
+        response = tool_router.handle_product_request(
+            "I can increase my budget to ₹80,000. Now show me gaming laptops"
+        )
+        self.assertIn("Gaming Laptop Pro", response)
+        self.assertNotIn("\\n- Laptop |", response)
+        self.assertNotIn("Item-21", response)
+
+
+
+    def test_comparison_request_shows_catalogue_options_when_named_products_are_missing(self):
+        with patch(
+            "app.intents.product_handler.detect_intent",
+            return_value=("product_compare", 0.93, "rule"),
+        ), patch(
+            "app.intents.product_handler.handle_product_request",
+            return_value="Here are the matching products:\\n- Gaming Laptop Pro | Price: ₹75,000",
+        ) as catalogue:
+            response = ProductHandler().handle(
+                None,
+                "Compare available gaming laptop options within ₹80,000",
+            )
+
+        self.assertIn("Side-by-side product comparison is not available", response)
+        self.assertIn("Gaming Laptop Pro", response)
+        catalogue.assert_called_once()
 
 
 if __name__ == "__main__":

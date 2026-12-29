@@ -164,7 +164,33 @@ def process_user_message(user_id, message, conversation_id=None, guest_owner_id=
         assistant_reply = guest_reply
     else:
         handler = get_intent_handler(intent)
-        assistant_reply = handler.handle(user_id=user_id, message=resolved_message)
+        handler_message = resolved_message
+        if intent == "product_compare":
+            profile = extract_conversation_profile(
+                conversation_context + [f"user: {message}"]
+            )
+            if profile.get("interest"):
+                handler_message = f"{resolved_message} {profile['interest']}"
+                if profile.get("budget"):
+                    handler_message += f" within {profile['budget']}"
+        assistant_reply = handler.handle(user_id=user_id, message=handler_message)
+
+    # Offer profile-aware next steps after catalogue searches as well as onboarding.
+    if not follow_up_suggestions and intent in {
+        "product", "show_products", "cheaper_product", "product_category",
+        "product_advice", "product_alternatives", "costliest_product",
+    }:
+        profile = extract_conversation_profile(
+            conversation_context + [f"user: {message}"]
+        )
+        if profile.get("interest") or profile.get("budget"):
+            interest = profile.get("interest") or "products"
+            budget = profile.get("budget")
+            budget_suffix = f" within {budget}" if budget else ""
+            follow_up_suggestions = [
+                {"label": "Explore alternatives", "message": f"Find alternatives to {interest}{budget_suffix}"},
+                {"label": "Change my budget", "message": "I want to change my budget"},
+            ]
 
     db.session.add(ChatMessage(
         session_id=session.id,

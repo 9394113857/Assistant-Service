@@ -154,5 +154,20 @@ class AssistantChatIdentityTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
 
 
+    @patch("app.routes.assistant_routes.process_user_message")
+    def test_unexpected_chat_processing_failure_returns_retryable_service_error(self, process_message):
+        process_message.side_effect = RuntimeError("internal database detail")
+
+        response = self.client.post(
+            "/api/v1/assistant/chat",
+            json={"message": "What is my budget?"},
+        )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.get_json()["code"], "CHAT_PROCESSING_FAILED")
+        self.assertTrue(response.get_json()["retryable"])
+        self.assertNotIn("internal database detail", response.get_data(as_text=True))
+
+
 if __name__ == "__main__":
     unittest.main()

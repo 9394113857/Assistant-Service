@@ -183,10 +183,24 @@ def _extract_price_bounds(message):
             "upper_inclusive": True,
         }
 
+    # Accept both "within ₹60,000" and "within my ₹60,000 budget".
+    within_budget_match = re.search(
+        r"\bwithin\s+(?:my\s+)?" + amount + r"\s+budget\b",
+        text,
+    )
+    if within_budget_match:
+        value = _parse_price_amount(within_budget_match.group(1), within_budget_match.group(2))
+        return {
+            "lower": None,
+            "upper": value,
+            "lower_inclusive": True,
+            "upper_inclusive": True,
+        }
+
     bound_match = re.search(
         r"\b(under|below|less than|up to|within|maximum(?: budget)?(?: of)?|"
         r"max(?: budget)?(?: of)?|above|over|more than|greater than|at least|"
-        r"minimum(?: budget)?(?: of)?|min(?: budget)?(?: of)?|budget(?: of)?)\b\s*" + amount,
+        r"minimum(?: budget)?(?: of)?|min(?: budget)?(?: of)?|budget(?:\s+(?:is|to|of))?)\b\s*" + amount,
         text,
     )
     if not bound_match:

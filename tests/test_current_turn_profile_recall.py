@@ -20,17 +20,17 @@ class CurrentTurnProfileRecallTests(unittest.TestCase):
                 message="Your budget is ₹60,000. I can help find gaming laptops.",
             ),
         ]
-        query = Mock()
-        query.filter_by.return_value = query
-        query.order_by.return_value = query
-        query.limit.return_value = query
-        query.all.return_value = prior_messages
+        query_mock = Mock()
+        query_mock.filter_by.return_value = query_mock
+        query_mock.order_by.return_value = query_mock
+        query_mock.limit.return_value = query_mock
+        query_mock.all.return_value = prior_messages
         fake_session = SimpleNamespace(id=44, title="Gaming laptop shopping", updated_at=None)
         db_session = Mock()
 
         class FakeChatMessage:
             id = Mock()
-            query = query
+            query = query_mock
 
             def __init__(self, **values):
                 self.__dict__.update(values)

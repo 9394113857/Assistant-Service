@@ -122,6 +122,50 @@ class ConversationHistoryTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/v1/assistant/conversations?limit=500", headers=headers).status_code, 400)
         self.assertEqual(self.client.get("/api/v1/assistant/conversations?cursor=not-valid", headers=headers).status_code, 400)
 
+
+    @patch("app.routes.assistant_routes.requests.get")
+    def test_authenticated_customer_can_list_only_own_conversations(self, auth_profile):
+        from app.models.chat_session import ChatSession
+
+        auth_profile.return_value = Mock(status_code=200)
+        auth_profile.return_value.json.return_value = {"role": "user"}
+        owned = ChatSession(
+            user_id=123, conversation_id=str(uuid4()), title="My account chat",
+            created_at=datetime.utcnow(), updated_at=datetime.utcnow(),
+        )
+        other = ChatSession(
+            user_id=456, conversation_id=str(uuid4()), title="Other account chat",
+            created_at=datetime.utcnow(), updated_at=datetime.utcnow(),
+        )
+        db.session.add_all([owned, other])
+        db.session.commit()
+
+        with self.app.app_context():
+            from flask_jwt_extended import create_access_token
+            token = create_access_token(identity="123")
+        response = self.client.get(
+            "/api/v1/assistant/conversations",
+            headers={"Authorization": "Bearer " + token},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [row["conversation_id"] for row in response.get_json()["conversations"]],
+            [owned.conversation_id],
+        )
+
+    @patch("app.routes.assistant_routes.requests.get")
+    def test_non_customer_account_cannot_access_customer_history(self, auth_profile):
+        auth_profile.return_value = Mock(status_code=200)
+        auth_profile.return_value.json.return_value = {"role": "admin"}
+        with self.app.app_context():
+            from flask_jwt_extended import create_access_token
+            token = create_access_token(identity="123")
+        response = self.client.get(
+            "/api/v1/assistant/conversations",
+            headers={"Authorization": "Bearer " + token},
+        )
+        self.assertEqual(response.status_code, 403)
+
     def test_guest_owner_endpoint_returns_one_time_credential(self):
         response = self.client.post("/api/v1/assistant/guest-owner")
         self.assertEqual(response.status_code, 201)

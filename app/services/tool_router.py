@@ -349,6 +349,7 @@ def handle_product_request(message=""):
             ]
 
         # Apply a category filter only when the customer actually names one.
+        category_filtered = False
         category_patterns = (
             r"\bsmart[\s-]*phones?\b", r"\bmobile[\s-]*phones?\b",
             r"\bphones?\b", r"\bmobiles?\b", r"\blaptops?\b",
@@ -375,8 +376,16 @@ def handle_product_request(message=""):
                 if _matches_product_query(product, normalized_message, catalog_categories)
             ]
             if not products:
-                return "I couldn't find products matching that category in the current catalogue."
+                return (
+                    "There are currently no available products matching that category in the catalogue. "
+                    "Please try again later or explore another category."
+                )
+            category_filtered = True
 
+        # Keep the category result set so a budget miss can fall back to relevant
+        # products in the same category instead of returning an empty list.
+        category_products = list(products)
+        budget_fallback = False
         price_bounds = _extract_price_bounds(normalized_message)
         if price_bounds:
             lower = price_bounds["lower"]
@@ -402,27 +411,33 @@ def handle_product_request(message=""):
                 )
             ]
             if not products:
-                if lower is not None and upper is not None:
-                    range_label = (
-                        f"between {_format_product_price(lower)} and "
-                        f"{_format_product_price(upper)}"
-                    )
-                elif upper is not None:
-                    range_label = (
-                        f"at or below {_format_product_price(upper)}"
-                        if price_bounds["upper_inclusive"]
-                        else f"below {_format_product_price(upper)}"
-                    )
+                # For an upper-budget miss, retain the category results and
+                # clearly disclose that the displayed alternatives may exceed it.
+                if category_filtered and lower is None and upper is not None:
+                    products = category_products
+                    budget_fallback = True
                 else:
-                    range_label = (
-                        f"at or above {_format_product_price(lower)}"
-                        if price_bounds["lower_inclusive"]
-                        else f"above {_format_product_price(lower)}"
+                    if lower is not None and upper is not None:
+                        range_label = (
+                            f"between {_format_product_price(lower)} and "
+                            f"{_format_product_price(upper)}"
+                        )
+                    elif upper is not None:
+                        range_label = (
+                            f"at or below {_format_product_price(upper)}"
+                            if price_bounds["upper_inclusive"]
+                            else f"below {_format_product_price(upper)}"
+                        )
+                    else:
+                        range_label = (
+                            f"at or above {_format_product_price(lower)}"
+                            if price_bounds["lower_inclusive"]
+                            else f"above {_format_product_price(lower)}"
+                        )
+                    return (
+                        f"No products were found {range_label} in the selected category. "
+                        "Try a different budget or category."
                     )
-                return (
-                    f"No products were found {range_label} in the selected category. "
-                    "Try a different budget or category."
-                )
 
         costliest = re.search(
             r"\b(costliest|most expensive|highest[- ]priced|highest price|priciest|dearest)\b",
@@ -450,7 +465,15 @@ def handle_product_request(message=""):
                     _product_price(product) if _product_price(product) is not None else float("inf"),
                 ),
             )
-            heading = "Here are the matching products, sorted by lowest price:"
+            if budget_fallback:
+                heading = (
+                    "No products in the requested category fit your budget of "
+                    f"{_format_product_price(price_bounds['upper'])}. "
+                    "Here are the available products in that category; check each price because "
+                    "these alternatives may exceed your budget:"
+                )
+            else:
+                heading = "Here are the matching products, sorted by lowest price:"
         else:
             heading = "Here are the matching products:"
 

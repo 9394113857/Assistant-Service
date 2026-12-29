@@ -292,8 +292,19 @@ def chat():
                 "code": "SESSION_EXPIRED",
             }), 401
 
+    guest_owner = None
+    if user_id is None:
+        guest_token = request.headers.get("X-Guest-Conversation-Token")
+        if guest_token:
+            guest_owner = resolve_guest_conversation_owner(guest_token)
+            if guest_owner is None:
+                return jsonify({"error": "Guest conversation credential is invalid or expired"}), 401
+
     try:
-        result = process_user_message(user_id, message, conversation_id)
+        if guest_owner is not None:
+            result = process_user_message(user_id, message, conversation_id, guest_owner.id)
+        else:
+            result = process_user_message(user_id, message, conversation_id)
     except PermissionError:
         # Do not reveal whether another identity owns the supplied UUID.
         return jsonify({"error": "Conversation not found"}), 404
@@ -503,3 +514,177 @@ def review_training_record(reviewer_id, record_id):
         "reviewer_user_id": reviewer_id,
         "reviewed_at": reviewed_at.isoformat(),
     }), 200
+
+
+
+# Conversation history is identity-scoped. UUIDs are identifiers only; guest
+# access additionally requires the separate high-entropy credential.
+from uuid import UUID
+from app.services.guest_conversation_tokens import (
+    issue_guest_conversation_token,
+    resolve_guest_conversation_owner,
+)
+from app.services.conversation_history import (
+    get_conversation,
+    list_conversations,
+    list_messages,
+)
+
+
+def _conversation_identity():
+    token_identity = get_jwt_identity()
+    if token_identity is not None:
+        try:
+            user_id = int(token_identity)
+        except (TypeError, ValueError):
+            return None, (jsonify({"error": "Invalid authenticated user identity"}), 401)
+        try:
+            profile_response = requests.get(
+                f"{AUTH_SERVICE_URL}/api/v1/auth/profile",
+                headers={"Authorization": request.headers.get("Authorization", "")},
+                timeout=PRODUCT_REQUEST_TIMEOUT,
+            )
+        except requests.RequestException:
+            return None, (jsonify({
+                "error": "Authentication service is temporarily unavailable",
+                "code": "AUTH_SERVICE_UNAVAILABLE",
+            }), 503)
+        if profile_response.status_code != 200:
+            return None, (jsonify({
+                "error": "Your session has expired. Please log in again.",
+                "code": "SESSION_EXPIRED",
+            }), 401)
+        return {"user_id": user_id, "guest_owner_id": None}, None
+
+    guest_token = request.headers.get("X-Guest-Conversation-Token")
+    owner = resolve_guest_conversation_owner(guest_token)
+    if owner is None:
+        return None, (jsonify({"error": "A valid guest conversation credential is required"}), 401)
+    return {"user_id": None, "guest_owner_id": owner.id}, None
+
+
+def _owned_conversation(conversation_id):
+    try:
+        normalized_id = str(UUID(conversation_id))
+    except (TypeError, ValueError, AttributeError):
+        return None
+    identity, error = _conversation_identity()
+    if error:
+        return error
+    session = get_conversation(
+        user_id=identity["user_id"],
+        guest_owner_id=identity["guest_owner_id"],
+        conversation_id=normalized_id,
+    )
+    return session if session is not None else (jsonify({"error": "Conversation not found"}), 404)
+
+
+@assistant_bp.post("/guest-owner")
+@jwt_required(optional=True)
+def create_guest_conversation_owner():
+    if get_jwt_identity() is not None:
+        return jsonify({"error": "Guest credentials are only issued to guest sessions"}), 409
+    token, owner = issue_guest_conversation_token()
+    return jsonify({
+        "guest_token": token,
+        "expires_at": owner.expires_at.isoformat(),
+    }), 201
+
+
+@assistant_bp.get("/conversations")
+@jwt_required(optional=True)
+def conversation_history():
+    identity, error = _conversation_identity()
+    if error:
+        return error
+    try:
+        conversations, next_cursor, has_more = list_conversations(
+            user_id=identity["user_id"],
+            guest_owner_id=identity["guest_owner_id"],
+            limit=request.args.get("limit"),
+            cursor=request.args.get("cursor"),
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify({
+        "conversations": conversations,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+    }), 200
+
+
+@assistant_bp.get("/conversations/<conversation_id>/messages")
+@jwt_required(optional=True)
+def conversation_messages(conversation_id):
+    session = _owned_conversation(conversation_id)
+    if isinstance(session, tuple):
+        return session
+    try:
+        messages, next_cursor, has_more = list_messages(
+            session,
+            limit=request.args.get("limit"),
+            cursor=request.args.get("cursor"),
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify({
+        "conversation_id": session.conversation_id,
+        "title": session.title or "New conversation",
+        "messages": messages,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
+    }), 200
+
+
+@assistant_bp.patch("/conversations/<conversation_id>")
+@jwt_required(optional=True)
+def rename_conversation(conversation_id):
+    session = _owned_conversation(conversation_id)
+    if isinstance(session, tuple):
+        return session
+    data = request.get_json(silent=True)
+    title = data.get("title") if isinstance(data, dict) else None
+    if not isinstance(title, str) or not title.strip() or len(title.strip()) > 120:
+        return jsonify({"error": "title must contain 1 to 120 characters"}), 400
+    session.title = title.strip()
+    session.updated_at = datetime.utcnow()
+    db.session.commit()
+    return jsonify({"conversation_id": session.conversation_id, "title": session.title}), 200
+
+
+def _set_conversation_archived(conversation_id, archived):
+    session = _owned_conversation(conversation_id)
+    if isinstance(session, tuple):
+        return session
+    session.archived_at = datetime.utcnow() if archived else None
+    session.updated_at = datetime.utcnow()
+    db.session.commit()
+    return jsonify({
+        "conversation_id": session.conversation_id,
+        "archived": archived,
+    }), 200
+
+
+@assistant_bp.post("/conversations/<conversation_id>/archive")
+@jwt_required(optional=True)
+def archive_conversation(conversation_id):
+    return _set_conversation_archived(conversation_id, True)
+
+
+@assistant_bp.post("/conversations/<conversation_id>/restore")
+@jwt_required(optional=True)
+def restore_conversation(conversation_id):
+    return _set_conversation_archived(conversation_id, False)
+
+
+@assistant_bp.delete("/conversations/<conversation_id>")
+@jwt_required(optional=True)
+def delete_conversation(conversation_id):
+    session = _owned_conversation(conversation_id)
+    if isinstance(session, tuple):
+        return session
+    session.deleted_at = datetime.utcnow()
+    session.updated_at = datetime.utcnow()
+    db.session.commit()
+    return jsonify({"conversation_id": session.conversation_id, "deleted": True}), 200
+

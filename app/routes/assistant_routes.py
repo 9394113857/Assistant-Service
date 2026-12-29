@@ -1,3 +1,4 @@
+import logging
 import os
 from urllib.parse import urlsplit, urlunsplit
 
@@ -25,6 +26,8 @@ from app.intents.cart_handler import _cart_endpoint
 from app.services.tool_router import PRODUCT_REQUEST_TIMEOUT
 
 assistant_bp = Blueprint("assistant", __name__)
+
+logger = logging.getLogger(__name__)
 
 AUTH_SERVICE_URL = os.getenv(
     "AUTH_SERVICE_URL",
@@ -310,6 +313,16 @@ def chat():
     except PermissionError:
         # Do not reveal whether another identity owns the supplied UUID.
         return jsonify({"error": "Conversation not found"}), 404
+    except Exception:
+        # Keep unexpected worker/database failures observable in server logs while
+        # returning a stable, non-sensitive API response to the chat client.
+        db.session.rollback()
+        logger.exception("Assistant chat processing failed")
+        return jsonify({
+            "error": "The assistant could not complete this message right now. Please retry.",
+            "code": "CHAT_PROCESSING_FAILED",
+            "retryable": True,
+        }), 503
 
     result["conversation_id"] = conversation_id
     return jsonify(result)

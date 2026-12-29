@@ -203,6 +203,16 @@ class ConversationMemoryTests(unittest.TestCase):
         self.assertIn("₹60,000", response)
         self.assertNotIn("haven't shared your budget", response)
 
+    def test_budget_disclosure_with_actionable_catalogue_request_skips_onboarding(self):
+        from app.services.conversation_memory import build_shopping_onboarding_response
+
+        response, suggestions = build_shopping_onboarding_response(
+            "My budget is ₹50,000; show me laptops",
+            [],
+        )
+        self.assertIsNone(response)
+        self.assertEqual(suggestions, [])
+
 
 if __name__ == "__main__":
     unittest.main()

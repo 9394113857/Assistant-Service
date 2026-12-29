@@ -4,6 +4,10 @@ from app.extensions import db
 
 class ChatSession(db.Model):
     __tablename__ = "chat_sessions"
+    __table_args__ = (
+        db.Index("ix_chat_sessions_user_updated", "user_id", "updated_at", "id"),
+        db.Index("ix_chat_sessions_guest_owner_updated", "guest_owner_id", "updated_at", "id"),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     # NULL for guest sessions and populated only from a verified JWT.

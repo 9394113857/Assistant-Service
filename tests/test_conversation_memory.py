@@ -134,6 +134,13 @@ class ConversationMemoryTests(unittest.TestCase):
             "From our conversation, your name is Raghu, you're looking for gaming laptop, and your budget is ₹65,000.",
         )
 
+    def test_budget_declaration_with_product_request_is_not_profile_recall(self):
+        from app.services.conversation_memory import build_profile_product_query
+
+        message = "My budget is ₹50,000; show me laptops"
+        self.assertIsNone(answer_profile_question(message, []))
+        self.assertIsNone(build_profile_product_query(message, []))
+
     def test_ignores_assistant_generated_profile_claims(self):
         self.assertEqual(
             extract_conversation_profile([

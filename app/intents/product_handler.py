@@ -12,9 +12,11 @@ class ProductHandler(BaseIntentHandler):
         intent, _, _ = detect_intent(message)
 
         if intent == "product_compare":
+            catalogue_reply = handle_product_request(message)
             return (
-                "Product comparison is not available in chat yet. "
-                "Please share the exact product names you want to compare."
+                "Side-by-side product comparison is not available in chat yet. "
+                "I can still show the relevant catalogue options so you can choose products to compare:\\n"
+                f"{catalogue_reply}"
             )
 
         if intent == "product_alternatives":

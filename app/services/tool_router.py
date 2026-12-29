@@ -550,7 +550,11 @@ def handle_product_request(message=""):
 
         # Keep add-ons out of the main results. The storefront chat UI renders
         # this marked section as a collapsed, customer-controlled disclosure.
-        related = _related_products(products[:10], catalogue=all_products, message=normalized_message)
+        related = (
+            []
+            if budget_fallback
+            else _related_products(products[:10], catalogue=all_products, message=normalized_message)
+        )
         if related:
             result += "\n__RELATED_PRODUCTS__\nYou may also need (optional):\n"
             for product in related:

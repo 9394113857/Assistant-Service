@@ -62,8 +62,10 @@ def extract_conversation_profile(previous_messages):
 
         budget_match = _BUDGET_PATTERN.search(text)
         if budget_match:
-            amount = float(budget_match.group(1).replace(",", ""))
-            unit = (budget_match.group(2) or "").lower()
+            amount_text = budget_match.group(1) or budget_match.group(3)
+            unit_text = budget_match.group(2) or budget_match.group(4)
+            amount = float(amount_text.replace(",", ""))
+            unit = (unit_text or "").lower()
             if unit == "k":
                 amount *= 1000
             elif unit in {"lakh", "lakhs"}:
@@ -79,6 +81,61 @@ def extract_conversation_profile(previous_messages):
                 break
 
     return profile
+
+
+def build_shopping_onboarding_response(message, previous_messages):
+    """Acknowledge explicit shopping details and ask only for missing essentials."""
+    current_context = list(previous_messages or []) + [f"user: {message}"]
+    profile = extract_conversation_profile(current_context)
+    if not any(profile.get(key) for key in ("name", "interest", "budget")):
+        return None, []
+
+    name = profile.get("name")
+    interest = profile.get("interest")
+    budget = profile.get("budget")
+    if interest and budget:
+        greeting = f"Hi {name}! " if name else "Great! "
+        response = (
+            f"{greeting}You're looking for {interest}, and your budget is {budget}. "
+            "I'll keep both in mind while we explore matching products."
+        )
+        return response, [
+            {"label": "Show matching products", "message": f"Find {interest} within {budget}"},
+            {"label": "Change my budget", "message": "I want to change my budget"},
+            {"label": "Explore another category", "message": "I want to explore another product category"},
+        ]
+
+    if interest:
+        greeting = f"Nice to meet you, {name}! " if name else "I'd be happy to help! "
+        return (
+            f"{greeting}You're looking for {interest}. What's your maximum budget?",
+            [
+                {"label": "Under ₹30,000", "message": "My budget is ₹30,000"},
+                {"label": "Under ₹60,000", "message": "My budget is ₹60,000"},
+                {"label": "Under ₹1,00,000", "message": "My budget is ₹1 lakh"},
+            ],
+        )
+
+    if budget:
+        greeting = f"Thanks, {name}! " if name else "Got it! "
+        return (
+            f"{greeting}Your maximum budget is {budget}. What type of product are you shopping for?",
+            [
+                {"label": "Gaming laptop", "message": "I'm looking for a gaming laptop"},
+                {"label": "Smartphone", "message": "I'm looking for a smartphone"},
+                {"label": "Headphones", "message": "I'm looking for headphones"},
+            ],
+        )
+
+    greeting = f"Nice to meet you, {name}! " if name else "I'd love to help you shop! "
+    return (
+        f"{greeting}What product or category are you interested in, and what's your budget?",
+        [
+            {"label": "Gaming laptop", "message": "I'm looking for a gaming laptop"},
+            {"label": "Smartphone", "message": "I'm looking for a smartphone"},
+            {"label": "Browse products", "message": "Show me all products"},
+        ],
+    )
 
 
 def answer_profile_question(message, previous_messages):

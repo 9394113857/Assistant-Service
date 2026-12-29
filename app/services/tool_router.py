@@ -348,10 +348,30 @@ def handle_product_request(message=""):
         # If the customer names a specific catalogue product, prefer that exact
         # product over the broader category (e.g. "Gaming Laptop Pro" vs all laptops).
         explicit_product_matches = []
+        generic_product_names = {
+            "laptop", "computer", "phone", "mobile", "smartphone",
+            "tablet", "camera", "tv", "monitor", "printer",
+        }
+        specific_category_modifiers = (
+            "gaming", "business", "workstation", "ultrabook", "student",
+            "professional", "creator", "rugged",
+        )
         for product in products:
             product_name = str(product.get("name", "") or "").strip()
+            normalized_name = product_name.lower()
+            # A generic catalogue item such as "Laptop" is not an exact
+            # product-name request when the shopper specifies "gaming laptop".
+            has_specific_modifier = any(
+                re.search(
+                    r"\\b" + re.escape(modifier) + r"\\s+" + re.escape(normalized_name) + r"\\b",
+                    normalized_message,
+                )
+                for modifier in specific_category_modifiers
+            )
+            if normalized_name in generic_product_names and has_specific_modifier:
+                continue
             if product_name and re.search(
-                r"(?<![a-z0-9])" + re.escape(product_name.lower()) + r"(?![a-z0-9])",
+                r"(?<![a-z0-9])" + re.escape(normalized_name) + r"(?![a-z0-9])",
                 normalized_message,
             ):
                 explicit_product_matches.append(product)

@@ -138,6 +138,13 @@ class AssistantChatIdentityTests(unittest.TestCase):
 
         self.assertIn(response.status_code, (401, 422))
 
+    def test_chat_rejects_non_object_json_body(self):
+        response = self.client.post(
+            "/api/v1/assistant/chat",
+            json=["not", "an", "object"],
+        )
+        self.assertEqual(response.status_code, 400)
+
     def test_chat_requires_a_non_empty_message(self):
         response = self.client.post(
             "/api/v1/assistant/chat",

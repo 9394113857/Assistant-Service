@@ -68,6 +68,22 @@ jobs:
   ci:
     name: 🧪 Assistant Service CI
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: assistant_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d assistant_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      POSTGRES_TEST_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/assistant_test
 
     steps:
       # --------------------------------------------------------
@@ -162,7 +178,66 @@ jobs:
           PY
 
       # --------------------------------------------------------
-      # STEP 6: RUN AUTOMATED UNIT TESTS
+      # STEP 6: VERIFY THE ALEMBIC UPGRADE ON ISOLATED POSTGRESQL
+      # --------------------------------------------------------
+      - name: 🗄️ Upgrade isolated PostgreSQL schema
+        env:
+          POSTGRES_TEST_DATABASE_URL: ${{ env.POSTGRES_TEST_DATABASE_URL }}
+        run: |
+          python - <<'PY'
+          import os
+          from sqlalchemy import inspect, text
+          from app import create_app
+          from app.extensions import db
+          from flask_migrate import upgrade
+
+          database_url = os.environ["POSTGRES_TEST_DATABASE_URL"]
+          app = create_app(testing=True, database_url=database_url)
+          with app.app_context():
+              # Prove the new revision upgrades cleanly from the previous
+              # production revision, without touching any shared database.
+              upgrade(directory="migrations", revision="20261228_0001")
+              with db.engine.begin() as connection:
+                  connection.execute(
+                      text(
+                          "INSERT INTO chat_sessions (user_id, created_at, conversation_id) "
+                          "VALUES (31415, CURRENT_TIMESTAMP, NULL)"
+                      )
+                  )
+                  connection.execute(
+                      text(
+                          "INSERT INTO chat_sessions (user_id, created_at, conversation_id) "
+                          "VALUES (NULL, CURRENT_TIMESTAMP, NULL)"
+                      )
+                  )
+                  connection.execute(
+                      text(
+                          "INSERT INTO chat_messages (session_id, role, message, created_at) "
+                          "SELECT id, 'user', 'Legacy gaming laptop search', CURRENT_TIMESTAMP "
+                          "FROM chat_sessions WHERE user_id = 31415"
+                      )
+                  )
+              upgrade(directory="migrations", revision="head")
+              with db.engine.connect() as connection:
+                  rows = connection.execute(
+                      text(
+                          "SELECT user_id, conversation_id, updated_at, title FROM chat_sessions "
+                          "ORDER BY id DESC LIMIT 2"
+                      )
+                  ).fetchall()
+                  assert rows[0].user_id is None and rows[0].conversation_id is None
+                  assert rows[1].user_id == 31415 and rows[1].conversation_id
+                  assert rows[1].title == 'Legacy gaming laptop search'
+                  assert rows[0].updated_at is not None and rows[1].updated_at is not None
+              inspector = inspect(db.engine)
+              assert "guest_conversation_owners" in inspector.get_table_names()
+              columns = {column["name"] for column in inspector.get_columns("chat_sessions")}
+              assert {"title", "updated_at", "archived_at", "deleted_at", "guest_owner_id"} <= columns
+              print("PostgreSQL Alembic upgrade to head verified.")
+          PY
+
+      # --------------------------------------------------------
+      # STEP 7: RUN AUTOMATED UNIT AND POSTGRESQL REGRESSION TESTS
       # --------------------------------------------------------
       - name: 🧪 Run Unit Tests
         run: |
@@ -214,6 +289,7 @@ jobs:
           echo "Required Files: SUCCESS"
           echo "Python Syntax: SUCCESS"
           echo "Unit Tests: SUCCESS"
+          echo "PostgreSQL Migration Upgrade: SUCCESS"
           echo "CI Status: SUCCESS"
           echo "======================================"
 

@@ -4,6 +4,7 @@ from logging.config import fileConfig
 from flask import current_app
 
 from alembic import context
+import sqlalchemy as sa
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
@@ -104,6 +105,13 @@ def run_migrations_online():
         )
 
         with context.begin_transaction():
+            # Render may briefly start old and new containers together during
+            # a rolling deploy. Serialize PostgreSQL migrations across them.
+            if connection.dialect.name == "postgresql":
+                connection.execute(
+                    sa.text("SELECT pg_advisory_xact_lock(CAST(:lock_key AS BIGINT))"),
+                    {"lock_key": 2026122902},
+                )
             context.run_migrations()
 
 

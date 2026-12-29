@@ -65,6 +65,17 @@ class ProductFilteringTests(unittest.TestCase):
         self.assertIn("Gaming Laptop Pro", response)
         self.assertNotIn("Item-21", response)
 
+    def test_gaming_laptop_search_excludes_generic_laptop(self):
+        response = tool_router.handle_product_request("Show me gaming laptops")
+        self.assertIn("Gaming Laptop Pro", response)
+        self.assertNotIn("\\n- Laptop |", response)
+
+    def test_gaming_laptop_budget_miss_shows_over_budget_gaming_option(self):
+        response = tool_router.handle_product_request("Show me gaming laptops within ₹65,000")
+        self.assertIn("do not fit your budget", response)
+        self.assertIn("Gaming Laptop Pro", response)
+        self.assertNotIn("\\n- Laptop |", response)
+
     def test_explicit_product_name_is_not_broadened_to_entire_category(self):
         response = tool_router.handle_product_request("Show details of Gaming Laptop Pro")
         self.assertIn("Gaming Laptop Pro", response)

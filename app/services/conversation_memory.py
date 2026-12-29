@@ -145,10 +145,14 @@ def answer_profile_question(message, previous_messages):
     """Answer explicit profile-recall questions without inventing missing details."""
     text = (message or "").strip()
     asks_name = bool(_NAME_QUESTION.search(text))
-    asks_budget = bool(_BUDGET_QUESTION.search(text)) or (
+    asks_budget = bool(_BUDGET_QUESTION.search(text)) or bool(
+        re.search(r"\bcurrent\s+budget\b", text, re.IGNORECASE)
+    ) or (
         asks_name and bool(re.search(r"\band\s+(?:my\s+)?budget\b", text, re.IGNORECASE))
     )
-    asks_interest = bool(_INTEREST_QUESTION.search(text)) or (
+    asks_interest = bool(_INTEREST_QUESTION.search(text)) or bool(
+        re.search(r"\bshopping\s+categor(?:y|ies)\b", text, re.IGNORECASE)
+    ) or (
         bool(re.search(r"\bwhat am i\b", text, re.IGNORECASE))
         and bool(re.search(r"\blooking for\b", text, re.IGNORECASE))
     )

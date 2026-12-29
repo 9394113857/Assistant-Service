@@ -554,6 +554,12 @@ def _conversation_identity():
                 "error": "Your session has expired. Please log in again.",
                 "code": "SESSION_EXPIRED",
             }), 401)
+        try:
+            profile = profile_response.json()
+        except ValueError:
+            profile = None
+        if not isinstance(profile, dict) or str(profile.get("role") or "").lower() != "user":
+            return None, (jsonify({"error": "Customer conversation history is not available for this account"}), 403)
         return {"user_id": user_id, "guest_owner_id": None}, None
 
     guest_token = request.headers.get("X-Guest-Conversation-Token")

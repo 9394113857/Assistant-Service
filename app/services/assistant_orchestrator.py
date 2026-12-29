@@ -159,7 +159,7 @@ def process_user_message(user_id, message, conversation_id=None, guest_owner_id=
             catalogue_reply = handle_product_request(
                 f"Show me {profile['interest']} within {profile['budget']}"
             )
-            assistant_reply = f"{onboarding_reply}\\n\\n{catalogue_reply}"
+            assistant_reply = f"{onboarding_reply}\n\n{catalogue_reply}"
     elif guest_reply:
         assistant_reply = guest_reply
     else:

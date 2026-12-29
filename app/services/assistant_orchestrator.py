@@ -12,8 +12,11 @@ from app.models.assistant_training_log import AssistantTrainingLog
 from app.services.intent_service import detect_intent_with_source
 from app.services.intent_registry import get_intent_handler
 from app.services.followup_resolver import resolve_followup
-from app.services.conversation_memory import answer_profile_question
-from app.services.tool_router import get_chat_product_cards
+from app.services.conversation_memory import (
+    answer_profile_question,
+    build_profile_product_query,
+)
+from app.services.tool_router import get_chat_product_cards, handle_product_request
 
 CONFIDENCE_THRESHOLD = 0.60
 
@@ -132,8 +135,15 @@ def process_user_message(user_id, message, conversation_id=None, guest_owner_id=
         intent = "unknown"
 
     memory_reply = answer_profile_question(message, conversation_context)
+    profile_product_query = build_profile_product_query(message, conversation_context)
     guest_reply = guest_login_message(intent) if user_id is None else None
-    if memory_reply:
+    if memory_reply and profile_product_query:
+        # Profile-based catalogue discovery is public and uses the same live
+        # product catalogue for guests and authenticated customers. It does not
+        # invoke purchase-history recommendations or account-specific APIs.
+        catalogue_reply = handle_product_request(profile_product_query)
+        assistant_reply = f"{memory_reply}\n\n{catalogue_reply}"
+    elif memory_reply:
         assistant_reply = memory_reply
     elif guest_reply:
         assistant_reply = guest_reply

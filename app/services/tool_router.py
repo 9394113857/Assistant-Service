@@ -94,7 +94,24 @@ def _matches_product_query(product, message, catalog_categories=None):
     # as primary products (for example, a phone case in a smartphone search).
     requested_family = _major_product_family({"name": text})
     if requested_family:
-        return _major_product_family(product) == requested_family
+        # Preserve meaningful subcategory qualifiers such as "gaming" in
+        # "gaming laptop"; a generic laptop must not be presented as a gaming laptop.
+        product_details = " ".join(
+            str(product.get(field, "") or "")
+            for field in ("name", "category", "description")
+        ).lower()
+        specific_modifiers = {
+            "gaming", "business", "workstation", "ultrabook", "student",
+            "professional", "creator", "rugged",
+        }
+        requested_modifiers = {
+            word for word in re.findall(r"[a-z0-9]+", text)
+            if word in specific_modifiers
+        }
+        return (
+            _major_product_family(product) == requested_family
+            and requested_modifiers.issubset(set(re.findall(r"[a-z0-9]+", product_details)))
+        )
 
     if requested_aliases:
         return bool(product_words.intersection(requested_aliases))
@@ -331,10 +348,30 @@ def handle_product_request(message=""):
         # If the customer names a specific catalogue product, prefer that exact
         # product over the broader category (e.g. "Gaming Laptop Pro" vs all laptops).
         explicit_product_matches = []
+        generic_product_names = {
+            "laptop", "computer", "phone", "mobile", "smartphone",
+            "tablet", "camera", "tv", "monitor", "printer",
+        }
+        specific_category_modifiers = (
+            "gaming", "business", "workstation", "ultrabook", "student",
+            "professional", "creator", "rugged",
+        )
         for product in products:
             product_name = str(product.get("name", "") or "").strip()
+            normalized_name = product_name.lower()
+            # A generic catalogue item such as "Laptop" is not an exact
+            # product-name request when the shopper specifies "gaming laptop".
+            has_specific_modifier = any(
+                re.search(
+                    r"\b" + re.escape(modifier) + r"\s+" + re.escape(normalized_name) + r"\b",
+                    normalized_message,
+                )
+                for modifier in specific_category_modifiers
+            )
+            if normalized_name in generic_product_names and has_specific_modifier:
+                continue
             if product_name and re.search(
-                r"(?<![a-z0-9])" + re.escape(product_name.lower()) + r"(?![a-z0-9])",
+                r"(?<![a-z0-9])" + re.escape(normalized_name) + r"(?![a-z0-9])",
                 normalized_message,
             ):
                 explicit_product_matches.append(product)
@@ -349,6 +386,7 @@ def handle_product_request(message=""):
             ]
 
         # Apply a category filter only when the customer actually names one.
+        category_filtered = False
         category_patterns = (
             r"\bsmart[\s-]*phones?\b", r"\bmobile[\s-]*phones?\b",
             r"\bphones?\b", r"\bmobiles?\b", r"\blaptops?\b",
@@ -375,8 +413,16 @@ def handle_product_request(message=""):
                 if _matches_product_query(product, normalized_message, catalog_categories)
             ]
             if not products:
-                return "I couldn't find products matching that category in the current catalogue."
+                return (
+                    "There are currently no available products matching that category in the catalogue. "
+                    "Please try again later or explore another category."
+                )
+            category_filtered = True
 
+        # Keep the category result set so a budget miss can fall back to relevant
+        # products in the same category instead of returning an empty list.
+        category_products = list(products)
+        budget_fallback = False
         price_bounds = _extract_price_bounds(normalized_message)
         if price_bounds:
             lower = price_bounds["lower"]
@@ -402,27 +448,33 @@ def handle_product_request(message=""):
                 )
             ]
             if not products:
-                if lower is not None and upper is not None:
-                    range_label = (
-                        f"between {_format_product_price(lower)} and "
-                        f"{_format_product_price(upper)}"
-                    )
-                elif upper is not None:
-                    range_label = (
-                        f"at or below {_format_product_price(upper)}"
-                        if price_bounds["upper_inclusive"]
-                        else f"below {_format_product_price(upper)}"
-                    )
+                # For an upper-budget miss, retain the category results and
+                # clearly disclose that the displayed alternatives may exceed it.
+                if category_filtered and lower is None and upper is not None:
+                    products = category_products
+                    budget_fallback = True
                 else:
-                    range_label = (
-                        f"at or above {_format_product_price(lower)}"
-                        if price_bounds["lower_inclusive"]
-                        else f"above {_format_product_price(lower)}"
+                    if lower is not None and upper is not None:
+                        range_label = (
+                            f"between {_format_product_price(lower)} and "
+                            f"{_format_product_price(upper)}"
+                        )
+                    elif upper is not None:
+                        range_label = (
+                            f"at or below {_format_product_price(upper)}"
+                            if price_bounds["upper_inclusive"]
+                            else f"below {_format_product_price(upper)}"
+                        )
+                    else:
+                        range_label = (
+                            f"at or above {_format_product_price(lower)}"
+                            if price_bounds["lower_inclusive"]
+                            else f"above {_format_product_price(lower)}"
+                        )
+                    return (
+                        f"No products were found {range_label} in the selected category. "
+                        "Try a different budget or category."
                     )
-                return (
-                    f"No products were found {range_label} in the selected category. "
-                    "Try a different budget or category."
-                )
 
         costliest = re.search(
             r"\b(costliest|most expensive|highest[- ]priced|highest price|priciest|dearest)\b",
@@ -450,7 +502,15 @@ def handle_product_request(message=""):
                     _product_price(product) if _product_price(product) is not None else float("inf"),
                 ),
             )
-            heading = "Here are the matching products, sorted by lowest price:"
+            if budget_fallback:
+                heading = (
+                    "No products in the requested category fit your budget of "
+                    f"{_format_product_price(price_bounds['upper'])}. "
+                    "Here are the available products in that category; check each price because "
+                    "these alternatives may exceed your budget:"
+                )
+            else:
+                heading = "Here are the matching products, sorted by lowest price:"
         else:
             heading = "Here are the matching products:"
 
@@ -490,7 +550,11 @@ def handle_product_request(message=""):
 
         # Keep add-ons out of the main results. The storefront chat UI renders
         # this marked section as a collapsed, customer-controlled disclosure.
-        related = _related_products(products[:10], catalogue=all_products, message=normalized_message)
+        related = (
+            []
+            if budget_fallback
+            else _related_products(products[:10], catalogue=all_products, message=normalized_message)
+        )
         if related:
             result += "\n__RELATED_PRODUCTS__\nYou may also need (optional):\n"
             for product in related:

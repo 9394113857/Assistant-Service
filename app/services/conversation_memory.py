@@ -97,3 +97,31 @@ def answer_profile_question(message, previous_messages):
     if len(details) > 2:
         return f"From our conversation, {', '.join(details[:-1])}, and {details[-1]}."
     return f"From our conversation, {details[0]}."
+
+
+
+def build_profile_product_query(message, previous_messages):
+    """Build a public catalogue query from an explicitly stated conversation profile.
+
+    This is deliberately limited to profile-recall questions that ask what the
+    shopper is looking for. It does not turn account-specific order history or
+    private recommendation requests into guest-accessible operations.
+    """
+    text = (message or "").strip()
+    asks_interest = bool(_INTEREST_QUESTION.search(text)) or (
+        bool(re.search(r"\\bwhat am i\\b", text, re.IGNORECASE))
+        and bool(re.search(r"\\b(?:looking for|shopping for)\\b", text, re.IGNORECASE))
+    )
+    if not asks_interest:
+        return None
+
+    profile = extract_conversation_profile(previous_messages)
+    interest = profile.get("interest")
+    if not interest:
+        return None
+
+    query = f"Show me {interest}"
+    budget = profile.get("budget")
+    if budget:
+        query += f" within {budget}"
+    return query

@@ -2,7 +2,6 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from app.models.chat_message import ChatMessage
 from app.services.assistant_orchestrator import process_user_message
 
 
@@ -26,13 +25,20 @@ class CurrentTurnProfileRecallTests(unittest.TestCase):
         query.order_by.return_value = query
         query.limit.return_value = query
         query.all.return_value = prior_messages
-        session = SimpleNamespace(id=44, title="Gaming laptop shopping", updated_at=None)
+        fake_session = SimpleNamespace(id=44, title="Gaming laptop shopping", updated_at=None)
         db_session = Mock()
 
+        class FakeChatMessage:
+            id = Mock()
+            query = query
+
+            def __init__(self, **values):
+                self.__dict__.update(values)
+
         with (
-            patch("app.services.assistant_orchestrator._resolve_chat_session", return_value=session),
-            patch.object(ChatMessage, "query", query),
-            patch("app.services.assistant_orchestrator.db.session", db_session),
+            patch("app.services.assistant_orchestrator._resolve_chat_session", return_value=fake_session),
+            patch("app.services.assistant_orchestrator.ChatMessage", FakeChatMessage),
+            patch("app.services.assistant_orchestrator.db", SimpleNamespace(session=db_session)),
             patch("app.services.assistant_orchestrator.detect_intent_with_source",
                   return_value=("unknown", 0.1, "test", "rule")),
             patch("app.services.assistant_orchestrator.resolve_followup", side_effect=lambda message, _history: message),

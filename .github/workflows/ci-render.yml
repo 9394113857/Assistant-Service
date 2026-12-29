@@ -210,16 +210,24 @@ jobs:
                           "VALUES (NULL, CURRENT_TIMESTAMP, NULL)"
                       )
                   )
+                  connection.execute(
+                      text(
+                          "INSERT INTO chat_messages (session_id, role, message, created_at) "
+                          "SELECT id, 'user', 'Legacy gaming laptop search', CURRENT_TIMESTAMP "
+                          "FROM chat_sessions WHERE user_id = 31415"
+                      )
+                  )
               upgrade(directory="migrations", revision="head")
               with db.engine.connect() as connection:
                   rows = connection.execute(
                       text(
-                          "SELECT user_id, conversation_id, updated_at FROM chat_sessions "
+                          "SELECT user_id, conversation_id, updated_at, title FROM chat_sessions "
                           "ORDER BY id DESC LIMIT 2"
                       )
                   ).fetchall()
                   assert rows[0].user_id is None and rows[0].conversation_id is None
                   assert rows[1].user_id == 31415 and rows[1].conversation_id
+                  assert rows[1].title == 'Legacy gaming laptop search'
                   assert rows[0].updated_at is not None and rows[1].updated_at is not None
               inspector = inspect(db.engine)
               assert "guest_conversation_owners" in inspector.get_table_names()

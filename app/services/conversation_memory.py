@@ -21,11 +21,23 @@ _INTEREST_PATTERNS = (
     ),
 )
 _INTEREST_QUESTION = re.compile(
-    r"\b(?:what am i looking for|what (?:product|item) (?:(?:was|am) i |is my )?(?:looking for|interested in)|what do i want to buy|what am i interested in|what is my shopping interest)\b",
+    r"\b(?:what (?:am i|i am|i'm|im|was i|i was) (?:looking for|shopping for|interested in)|"
+    r"what (?:product|item|category) (?:(?:was|am) i |is my )?(?:looking for|shopping for|interested in)|"
+    r"what do i want to buy|what is my shopping interest|"
+    r"the (?:product )?category i was shopping for)\b",
     re.IGNORECASE,
 )
-_NAME_QUESTION = re.compile(r"\b(?:what(?:'s| is)|tell me)\s+(?:my\s+)?name\b|\bwho am i\b", re.IGNORECASE)
-_BUDGET_QUESTION = re.compile(r"\b(?:what(?:'s| is)|tell me)\s+(?:my\s+)?budget\b|\bhow much (?:can|do) i spend\b", re.IGNORECASE)
+_NAME_QUESTION = re.compile(
+    r"\b(?:what(?:'s| is)|tell me|remember)\s+(?:my\s+)?name\b|"
+    r"\bname i introduced myself with\b|\bwho am i\b",
+    re.IGNORECASE,
+)
+_BUDGET_QUESTION = re.compile(
+    r"\b(?:what(?:'s| is)|tell me|remember)\s+(?:my\s+)?budget\b|"
+    r"\bmy budget\b|\bbudget i (?:mentioned|shared)\b|"
+    r"\bhow much (?:can|do) i spend\b",
+    re.IGNORECASE,
+)
 
 
 def _clean_interest(value):

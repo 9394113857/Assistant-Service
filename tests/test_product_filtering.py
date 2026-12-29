@@ -54,12 +54,10 @@ class ProductFilteringTests(unittest.TestCase):
         self.assertIn("Item-21", response)
         self.assertNotIn("Laptop", response)
 
-    def test_headphones_search_does_not_return_smartphones(self):
+    def test_headphones_search_explains_category_is_unavailable(self):
         response = tool_router.handle_product_request("Show me headphones")
-        self.assertEqual(
-            response,
-            "I couldn't find products matching that category in the current catalogue.",
-        )
+        self.assertIn("no available products", response.lower())
+        self.assertIn("try again later", response.lower())
 
     def test_laptop_search_returns_laptops(self):
         response = tool_router.handle_product_request("Show me laptops")
@@ -97,9 +95,12 @@ class ProductFilteringTests(unittest.TestCase):
         self.assertNotIn("Laptop", response)
         self.assertNotIn("Gaming Laptop Pro", response)
 
-    def test_category_budget_with_no_matching_products_returns_clear_message(self):
+    def test_category_budget_miss_shows_same_category_alternatives(self):
         response = tool_router.handle_product_request("Show smartphones under ₹10,000")
-        self.assertIn("No products were found", response)
+        self.assertIn("do not fit your budget", response)
+        self.assertIn("available products in that category", response)
+        self.assertIn("Budget Phone", response)
+        self.assertIn("Item-21", response)
         self.assertNotIn("Laptop", response)
 
     def test_between_price_range_is_inclusive_and_category_aware(self):
@@ -152,7 +153,7 @@ class ProductFilteringTests(unittest.TestCase):
         response = tool_router.handle_product_request("Show me all products")
         self.assertNotIn("__RELATED_PRODUCTS__", response)
 
-    def test_no_match_budget_does_not_show_related_addons(self):
+    def test_budget_fallback_does_not_show_related_addons(self):
         response = tool_router.handle_product_request("Show smartphones under ₹10,000")
         self.assertNotIn("__RELATED_PRODUCTS__", response)
 

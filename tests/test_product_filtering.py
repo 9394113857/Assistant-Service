@@ -220,5 +220,26 @@ class ProductFilteringTests(unittest.TestCase):
         self.assertEqual(related, [])
 
 
+    def test_within_my_budget_phrase_is_parsed_as_inclusive_upper_bound(self):
+        bounds = tool_router._extract_price_bounds(
+            "Show me gaming laptops within my ₹60,000 budget"
+        )
+        self.assertEqual(bounds["upper"], 60000)
+        self.assertTrue(bounds["upper_inclusive"])
+
+    def test_budget_increase_phrase_is_parsed_as_new_upper_bound(self):
+        bounds = tool_router._extract_price_bounds(
+            "I can increase my budget to ₹80,000. Now show me gaming laptops"
+        )
+        self.assertEqual(bounds["upper"], 80000)
+        response = tool_router.handle_product_request(
+            "I can increase my budget to ₹80,000. Now show me gaming laptops"
+        )
+        self.assertIn("Gaming Laptop Pro", response)
+        self.assertNotIn("\\n- Laptop |", response)
+        self.assertNotIn("Item-21", response)
+
+
+
 if __name__ == "__main__":
     unittest.main()

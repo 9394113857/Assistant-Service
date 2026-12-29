@@ -142,7 +142,7 @@ def process_user_message(user_id, message, conversation_id=None, guest_owner_id=
         # product catalogue for guests and authenticated customers. It does not
         # invoke purchase-history recommendations or account-specific APIs.
         catalogue_reply = handle_product_request(profile_product_query)
-        assistant_reply = f"{memory_reply}\\n\\n{catalogue_reply}"
+        assistant_reply = f"{memory_reply}\n\n{catalogue_reply}"
     elif memory_reply:
         assistant_reply = memory_reply
     elif guest_reply:

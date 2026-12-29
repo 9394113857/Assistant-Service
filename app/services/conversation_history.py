@@ -40,7 +40,10 @@ def _page_size(value, default=DEFAULT_PAGE_SIZE, maximum=MAX_PAGE_SIZE):
 def list_conversations(user_id=None, guest_owner_id=None, limit=None, cursor=None):
     size = _page_size(limit)
     decoded = _decode_cursor(cursor)
-    query = ChatSession.query.filter(ChatSession.deleted_at.is_(None))
+    query = ChatSession.query.filter(
+        ChatSession.deleted_at.is_(None),
+        ChatSession.conversation_id.is_not(None),
+    )
     query = query.filter(ChatSession.user_id == user_id) if user_id is not None else query.filter(ChatSession.guest_owner_id == guest_owner_id)
     if decoded:
         timestamp, row_id = decoded

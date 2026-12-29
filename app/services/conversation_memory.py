@@ -6,12 +6,13 @@ _NAME_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _BUDGET_PATTERN = re.compile(
-    r"\bmy budget is\s*(?:₹\s*|INR\s*)?([\d,]+(?:\.\d+)?)\s*(k|lakh|lakhs)?",
+    r"\b(?:my\s+)?budget\s*(?:is|of|:)?\s*(?:₹\s*|INR\s*)?([\d,]+(?:\.\d+)?)\s*(k|lakh|lakhs)?"
+    r"|\bwith\s+a\s+budget\s+of\s*(?:₹\s*|INR\s*)?([\d,]+(?:\.\d+)?)\s*(k|lakh|lakhs)?",
     re.IGNORECASE,
 )
 # A decimal point between digits is part of a product specification (15.6-inch),
 # not the end of the shopping-interest phrase.
-_INTEREST_END = r"(?=[!?;]|,(?!\d)|\.(?!\d)|\s+and\s+my\s+(?:budget|name)\b|$)"
+_INTEREST_END = r"(?=[!?;]|,(?!\d)|\.(?!\d)|\s+and\s+my\s+(?:budget|name)\b|\s+with\s+a\s+budget\b|$)"
 _INTEREST_PATTERNS = (
     re.compile(r"\b(?:i am|i'm|im) looking for\s+(.+?)" + _INTEREST_END, re.IGNORECASE),
     re.compile(

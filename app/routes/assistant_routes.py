@@ -239,7 +239,9 @@ def database_identity_diagnostic(reviewer_id):
 @assistant_bp.post("/chat")
 @jwt_required(optional=True)
 def chat():
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "request body must be a JSON object"}), 400
     message = data.get("message")
     conversation_id = data.get("conversation_id")
 
@@ -558,7 +560,7 @@ def _conversation_identity():
             profile = profile_response.json()
         except ValueError:
             profile = None
-        if not isinstance(profile, dict) or str(profile.get("role") or "").lower() != "user":
+        if not isinstance(profile, dict) or str(profile.get("role") or "user").lower() != "user":
             return None, (jsonify({"error": "Customer conversation history is not available for this account"}), 403)
         return {"user_id": user_id, "guest_owner_id": None}, None
 

@@ -88,7 +88,8 @@ def build_shopping_onboarding_response(message, previous_messages):
     """Acknowledge explicit shopping details and ask only for missing essentials."""
     current_profile = extract_conversation_profile([f"user: {message}"])
     next_step_request = bool(re.search(
-        r"\b(what|how)\b.*\b(next|recommend|suggest|do now)\b|\bwhat would you recommend\b|\bwhat should i do next\b",
+        r"\b(what|how)\b.*\b(next|recommend|suggest|do now)\b|\bwhat would you recommend\b|\bwhat should i do next\b|"
+        r"\b(?:can|could|would) you help me\b.*\b(find|shop|choose|discover)\b|\bhelp me\b.*\b(find|shop|choose|discover)\b",
         message or "",
         re.IGNORECASE,
     ))

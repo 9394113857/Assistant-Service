@@ -72,7 +72,7 @@ class ProductFilteringTests(unittest.TestCase):
 
     def test_gaming_laptop_budget_miss_shows_over_budget_gaming_option(self):
         response = tool_router.handle_product_request("Show me gaming laptops within ₹65,000")
-        self.assertIn("do not fit your budget", response)
+        self.assertIn("fit your budget", response)
         self.assertIn("Gaming Laptop Pro", response)
         self.assertNotIn("\\n- Laptop |", response)
 

@@ -248,15 +248,15 @@ class ProductFilteringTests(unittest.TestCase):
             return_value=("product_compare", 0.93, "rule"),
         ), patch(
             "app.intents.product_handler.handle_product_request",
-            return_value="Here are the matching products:\\n- Gaming Laptop Pro | Price: ₹75,000",
+            return_value="Here are the matching products:\n- Gaming Laptop Pro | Price: ₹75,000",
         ) as catalogue:
             response = ProductHandler().handle(
                 None,
                 "Compare available gaming laptop options within ₹80,000",
             )
 
-        self.assertIn("Side-by-side product comparison is not available", response)
-        self.assertIn("Gaming Laptop Pro", response)
+        self.assertIn("I found Gaming Laptop Pro", response)
+        self.assertIn("no second matching product", response)
         catalogue.assert_called_once()
 
 

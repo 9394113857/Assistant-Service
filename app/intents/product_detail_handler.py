@@ -80,6 +80,39 @@ def handle_product_detail_request(message: str) -> str:
             else "Description: Not provided in the product catalogue."
         )
 
+        # Include only specification fields actually supplied by Product Service.
+        # Never infer RAM, storage, processor, graphics, or display details.
+        specification_fields = (
+            ("processor", "Processor"),
+            ("ram", "RAM"),
+            ("ram_gb", "RAM"),
+            ("memory", "Memory"),
+            ("storage", "Storage"),
+            ("storage_capacity", "Storage"),
+            ("graphics", "Graphics"),
+            ("gpu", "GPU"),
+            ("display", "Display"),
+            ("screen", "Screen"),
+            ("battery", "Battery"),
+            ("weight", "Weight"),
+            ("warranty", "Warranty"),
+        )
+        seen_specifications = set()
+        for field, label in specification_fields:
+            value = product.get(field)
+            if value is None or value == "" or label in seen_specifications:
+                continue
+            lines.append(f"{label}: {value}")
+            seen_specifications.add(label)
+
+        specifications = product.get("specifications")
+        if isinstance(specifications, dict):
+            for key, value in specifications.items():
+                label = str(key).replace("_", " ").strip().title()
+                if value is not None and value != "" and label not in seen_specifications:
+                    lines.append(f"{label}: {value}")
+                    seen_specifications.add(label)
+
         variants = product.get("variants")
         if isinstance(variants, list) and variants:
             lines.append("Available colors:")

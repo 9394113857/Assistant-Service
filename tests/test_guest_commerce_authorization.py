@@ -56,7 +56,6 @@ class GuestCommerceAuthorizationTests(unittest.TestCase):
             "cancel_order": ("Cancel order #2031", "Please log in to cancel your order."),
             "show_order_details": ("Show order #2031 details", "Please log in to view your order details."),
             "recommendation": ("Recommend products based on my past purchases", "Please log in to access your orders and personalized recommendations."),
-            "recommend_product": ("Recommend products for me", "Please log in to access your orders and personalized recommendations."),
         }
 
         for intent, (message, expected_response) in cases.items():
@@ -66,6 +65,25 @@ class GuestCommerceAuthorizationTests(unittest.TestCase):
                 self.assertEqual(result["intent"], intent)
                 get_handler.assert_not_called()
                 handler.handle.assert_not_called()
+
+
+    def test_guest_general_catalogue_recommendation_is_public(self):
+        public_handler = Mock()
+        public_handler.handle.return_value = "Here are public catalogue recommendations."
+        with patch(
+            "app.services.assistant_orchestrator.ProductHandler",
+            return_value=public_handler,
+        ):
+            result, _, _ = self._run_guest_message(
+                "Recommend products for me",
+                "recommend_product",
+            )
+
+        self.assertEqual(result["response"], "Here are public catalogue recommendations.")
+        public_handler.handle.assert_called_once_with(
+            user_id=None,
+            message="Recommend products for me",
+        )
 
     def test_guest_can_still_browse_public_products(self):
         public_handler = Mock()

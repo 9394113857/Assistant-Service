@@ -1,4 +1,5 @@
 import logging
+import re
 from datetime import datetime
 from uuid import uuid4
 
@@ -19,6 +20,7 @@ from app.services.conversation_memory import (
     extract_conversation_profile,
 )
 from app.services.tool_router import get_chat_product_cards, handle_product_request
+from app.intents.product_handler import ProductHandler
 
 CONFIDENCE_THRESHOLD = 0.60
 
@@ -28,7 +30,7 @@ logger = logging.getLogger(__name__)
 LOGIN_REQUIRED_INTENTS = {
     "add_to_cart", "view_cart", "calculate_cart_discount", "update_cart_quantity", "remove_from_cart", "checkout", "checkout_confirm",
     "order", "show_orders", "track_order", "show_order_details",
-    "cancel_order", "recommendation", "recommend_product",
+    "cancel_order", "recommendation",
 }
 
 
@@ -172,27 +174,72 @@ def process_user_message(user_id, message, conversation_id=None, guest_owner_id=
             profile = extract_conversation_profile(
                 conversation_context + [f"user: {message}"]
             )
-            if profile.get("interest"):
+            # Keep explicit comparison targets intact. Add remembered context
+            # only for short follow-ups that do not name their own targets.
+            has_explicit_targets = bool(re.search(
+                r"\b(?:gaming|regular|standard|non[- ]gaming)\s+laptops?\b|"
+                r"\b(?:item[- ]?\d+|gaming laptop pro|laptop)\b.*\band\b",
+                resolved_message,
+                re.IGNORECASE,
+            ))
+            if profile.get("interest") and not has_explicit_targets:
                 handler_message = f"{resolved_message} {profile['interest']}"
                 if profile.get("budget"):
                     handler_message += f" within {profile['budget']}"
+        if intent == "product_alternatives":
+            profile = extract_conversation_profile(
+                conversation_context + [f"user: {message}"]
+            )
+            if profile.get("interest"):
+                handler_message = f"Find alternatives to {profile['interest']}"
+                if profile.get("budget"):
+                    handler_message += f" within {profile['budget']}"
+                unavailable_match = re.search(
+                    r"\b(?:if|when)\s+(.+?)\s+(?:is|becomes)\s+unavailable\b",
+                    resolved_message,
+                    re.IGNORECASE,
+                )
+                if unavailable_match:
+                    handler_message += f". Exclude product: {unavailable_match.group(1).strip()}"
+        if user_id is None and intent == "recommend_product":
+            # General catalogue recommendations are public. Purchase-history
+            # recommendations remain the separate protected recommendation intent.
+            handler = ProductHandler()
         assistant_reply = handler.handle(user_id=user_id, message=handler_message)
 
     # Offer profile-aware next steps after catalogue searches as well as onboarding.
     if not follow_up_suggestions and intent in {
         "product", "show_products", "cheaper_product", "product_category",
         "product_advice", "product_alternatives", "costliest_product",
+        "product_detail", "product_price", "product_stock", "product_compare",
+        "recommend_product",
     }:
         profile = extract_conversation_profile(
             conversation_context + [f"user: {message}"]
         )
-        if profile.get("interest") or profile.get("budget"):
+        if intent in {"product_detail", "product_price", "product_stock"}:
+            follow_up_suggestions = [
+                {"label": "See available colours and stock", "message": "What colours and stock are available for this product?"},
+                {"label": "Explore similar products", "message": "Find similar products"},
+            ]
+        elif intent == "product_alternatives":
+            follow_up_suggestions = [
+                {"label": "Show all matching products", "message": "Show me laptops"},
+                {"label": "Change my budget", "message": "I want to change my budget"},
+            ]
+        elif profile.get("interest") or profile.get("budget"):
             interest = profile.get("interest") or "products"
             budget = profile.get("budget")
             budget_suffix = f" within {budget}" if budget else ""
             follow_up_suggestions = [
                 {"label": "Explore alternatives", "message": f"Find alternatives to {interest}{budget_suffix}"},
+                {"label": "Check product details", "message": f"Show details for {interest}"},
                 {"label": "Change my budget", "message": "I want to change my budget"},
+            ]
+        elif intent == "product_advice":
+            follow_up_suggestions = [
+                {"label": "Show matching products", "message": "Find a laptop for office work under ₹55,000"},
+                {"label": "Compare options", "message": "Compare the available laptop options"},
             ]
 
     db.session.add(ChatMessage(

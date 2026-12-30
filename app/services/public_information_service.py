@@ -159,6 +159,52 @@ def _get_country_capital(country):
 def get_general_knowledge(message):
     """Answer factual questions; resolve country capitals with resilient providers."""
     question = (message or "").strip()
+    component_match = re.search(
+        r"\bwhat does (ram|memory|ssd|storage|cpu|processor|gpu|graphics) do\b",
+        question,
+        flags=re.IGNORECASE,
+    )
+    component_explanations = {
+        "ram": (
+            "RAM (random-access memory) is a laptop's short-term working memory. "
+            "It temporarily holds the apps and data the processor is actively using, "
+            "which helps the laptop switch between tasks. RAM is cleared when the "
+            "laptop powers off; it is not a replacement for SSD storage."
+        ),
+        "memory": (
+            "Memory usually refers to RAM: short-term working space for apps and data "
+            "the processor is actively using. It is different from long-term SSD storage."
+        ),
+        "ssd": (
+            "An SSD is long-term storage for the operating system, apps, and files. "
+            "It keeps data when the laptop is powered off and is generally much faster "
+            "than a traditional hard disk."
+        ),
+        "storage": (
+            "Storage keeps the operating system, apps, and files even when the laptop "
+            "is powered off. Common laptop storage is an SSD; it is different from RAM."
+        ),
+        "cpu": (
+            "The CPU is the main processor. It executes instructions and coordinates "
+            "the work performed by the laptop's software and hardware."
+        ),
+        "processor": (
+            "The processor (CPU) executes instructions and coordinates the work "
+            "performed by the laptop's software and hardware."
+        ),
+        "gpu": (
+            "The GPU handles graphics and many parallel calculations. A dedicated GPU "
+            "can be especially useful for gaming, 3D work, and some creative workloads."
+        ),
+        "graphics": (
+            "Graphics processing is handled by the GPU. A dedicated GPU can improve "
+            "gaming and 3D performance, depending on the specific model and workload."
+        ),
+    }
+    if component_match:
+        component = component_match.group(1).casefold()
+        return component_explanations[component]
+
     capital_match = re.search(
         r"\bcapital of\s+(.+?)[?.!]*$",
         question,

@@ -217,7 +217,17 @@ def process_user_message(user_id, message, conversation_id=None, guest_owner_id=
         profile = extract_conversation_profile(
             conversation_context + [f"user: {message}"]
         )
-        if profile.get("interest") or profile.get("budget"):
+        if intent in {"product_detail", "product_price", "product_stock"}:
+            follow_up_suggestions = [
+                {"label": "See available colours and stock", "message": "What colours and stock are available for this product?"},
+                {"label": "Explore similar products", "message": "Find similar products"},
+            ]
+        elif intent == "product_alternatives":
+            follow_up_suggestions = [
+                {"label": "Show all matching products", "message": "Show me laptops"},
+                {"label": "Change my budget", "message": "I want to change my budget"},
+            ]
+        elif profile.get("interest") or profile.get("budget"):
             interest = profile.get("interest") or "products"
             budget = profile.get("budget")
             budget_suffix = f" within {budget}" if budget else ""
@@ -226,20 +236,10 @@ def process_user_message(user_id, message, conversation_id=None, guest_owner_id=
                 {"label": "Check product details", "message": f"Show details for {interest}"},
                 {"label": "Change my budget", "message": "I want to change my budget"},
             ]
-        elif intent in {"product_detail", "product_price", "product_stock"}:
-            follow_up_suggestions = [
-                {"label": "See available colours and stock", "message": "What colours and stock are available for this product?"},
-                {"label": "Explore similar products", "message": "Find similar products"},
-            ]
         elif intent == "product_advice":
             follow_up_suggestions = [
                 {"label": "Show matching products", "message": "Find a laptop for office work under ₹55,000"},
                 {"label": "Compare options", "message": "Compare the available laptop options"},
-            ]
-        elif intent == "product_alternatives":
-            follow_up_suggestions = [
-                {"label": "Show all matching products", "message": "Show me laptops"},
-                {"label": "Change my budget", "message": "I want to change my budget"},
             ]
 
     db.session.add(ChatMessage(

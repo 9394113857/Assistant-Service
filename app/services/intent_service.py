@@ -87,7 +87,8 @@ def _detect_rule_intent(message: str):
 
     if re.search(
         r"\b(?:is|was|has)\s+(?:my\s+)?order\s*#?\d+\b.*\b(cancelled|canceled|placed|processing|shipped|delivered)\b|"
-        r"\b(?:status|state)\s+of\s+(?:order\s*#?\d+|my\s+(?:latest|recent|last)\s+order)\b",
+        r"\b(?:status|state)\s+of\s+(?:order\s*#?\d+|my\s+(?:latest|recent|last)\s+order)\b|"
+        r"\border\s*#?\d+\b.*\b(?:status|state)\b",
         msg,
     ):
         return "order_status", 0.98, "rule_v7"

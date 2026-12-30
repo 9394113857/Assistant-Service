@@ -189,7 +189,7 @@ def _detect_rule_intent(message: str):
     # them separate from public catalogue recommendations for guests.
     if re.search(
         r"\b(recommend|suggest)\b.*\b(?:based on my (?:previous |past )?(?:orders|history|purchases)|"
-        r"from my (?:previous |past )?(?:orders|purchases))\\b",
+        r"from my (?:previous |past )?(?:orders|purchases))\b",
         msg,
     ):
         return "recommendation", 0.98, "rule_v6"

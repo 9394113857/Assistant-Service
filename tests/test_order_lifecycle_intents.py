@@ -50,6 +50,13 @@ class OrderLifecycleIntentTests(unittest.TestCase):
     def test_every_reviewable_intent_has_a_registered_handler(self):
         self.assertTrue(set(SUPPORTED_REVIEW_INTENTS).issubset(set(INTENT_HANDLER_MAP)))
 
+    def test_payment_and_direct_order_status_intents_are_deterministic(self):
+        self.assertEqual(detect_intent("What is the payment status of my latest order?")[0], "payment_status")
+        self.assertEqual(detect_intent("Is order #2037 cancelled now?")[0], "order_status")
+        self.assertEqual(detect_intent("Track my latest order")[0], "track_order")
+        self.assertEqual(guest_login_message("payment_status"), "Please log in to check your payment status.")
+        self.assertEqual(guest_login_message("order_status"), "Please log in to check your order status.")
+
 
 if __name__ == "__main__":
     unittest.main()

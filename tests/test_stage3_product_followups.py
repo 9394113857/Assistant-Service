@@ -136,6 +136,11 @@ class Stage3ProductFollowupTests(unittest.TestCase):
         response = handler.handle(None, "Does it have enough storage?")
         self.assertIn("Which product are you referring to?", response)
 
+    def test_ambiguous_comparison_pronoun_asks_which_product_is_meant(self):
+        handler = ProductHandler()
+        response = handler.handle(None, "Is that one better?")
+        self.assertIn("Which product are you referring to?", response)
+
     def test_single_product_comparison_followup_asks_for_the_other_product(self):
         handler = ProductHandler()
         response = handler.handle(None, "Is Gaming Laptop Pro better?")

@@ -94,6 +94,20 @@ class Stage3ProductFollowupTests(unittest.TestCase):
         self.assertIn("SSD storage", response)
         self.assertNotIn("what is your approximate budget", response.lower())
 
+    def test_single_product_comparison_followup_asks_for_the_other_product(self):
+        handler = ProductHandler()
+        response = handler.handle(None, "Is Gaming Laptop Pro better?")
+        self.assertIn("Which other product", response)
+
+    def test_missing_requested_specification_is_disclosed(self):
+        handler = ProductHandler()
+        with patch(
+            "app.intents.product_handler.handle_product_detail_request",
+            return_value="Gaming Laptop Pro\\nDescription: Gaming laptop",
+        ):
+            response = handler.handle(None, "Does Gaming Laptop Pro have enough storage?")
+        self.assertIn("Storage information is not provided", response)
+
     def test_regular_laptop_comparison_does_not_apply_only_gaming_filter(self):
         handler = ProductHandler()
         with patch(

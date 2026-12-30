@@ -10,48 +10,70 @@ class ProductHandler(BaseIntentHandler):
 
     def handle(self, user_id: int, message: str) -> str:
         intent, _, _ = detect_intent(message)
+        normalized = (message or "").lower()
 
         if intent == "product_compare":
-            catalogue_reply = handle_product_request(message)
+            # A request contrasting gaming and regular laptops should retrieve
+            # the full laptop category, not apply the remembered gaming filter.
+            if re.search(
+                r"\bregular\s+laptops?\b|\bstandard\s+laptops?\b|\bnon[- ]gaming\s+laptops?\b",
+                normalized,
+            ):
+                catalogue_reply = handle_product_request("show me laptops")
+            else:
+                catalogue_reply = handle_product_request(message)
             return (
                 "Side-by-side product comparison is not available in chat yet. "
-                "I can still show the relevant catalogue options so you can choose products to compare:\\n"
+                "I can still show the relevant catalogue options so you can choose products to compare:\n"
                 f"{catalogue_reply}"
             )
 
         if intent == "product_alternatives":
-            return (
-                "I can't identify alternatives from the current chat catalogue yet. "
-                "Please share the product name or category you are interested in."
-            )
+            catalogue_reply = handle_product_request(message)
+            if catalogue_reply:
+                return (
+                    "Here are the available catalogue options related to your request. "
+                    "I’ll only label an item as an alternative when it is a distinct product:\n"
+                    f"{catalogue_reply}"
+                )
+            return "I couldn't find another matching option in the current catalogue."
 
         if intent == "product_advice":
+            # A concrete discovery request with a category and price limit is
+            # still a public catalogue search, not an onboarding request.
+            has_search_target = bool(re.search(
+                r"\b(laptop|phone|mobile|smartphone|tablet|camera|tv|monitor|headphone|earbud)\b",
+                normalized,
+            ))
+            has_price_limit = bool(re.search(
+                r"\b(under|below|within|budget|up to|less than|maximum)\b",
+                normalized,
+            ))
+            has_search_action = bool(re.search(r"\b(find|show|search|browse|list|get)\b", normalized))
+            if has_search_target and has_price_limit and has_search_action:
+                return handle_product_request(message)
+
+            product_match = re.search(
+                r"\b(?:choosing|buying|considering)\s+(?:the\s+)?(.+?)(?:[?.!]|$)",
+                message or "",
+                re.IGNORECASE,
+            )
+            product_name = product_match.group(1).strip() if product_match else None
+            subject = f"Before choosing {product_name}, " if product_name else "Before choosing a laptop, "
             return (
-                "I'd be happy to help you choose. Which product category are you "
-                "looking for, and what is your approximate budget?"
+                subject
+                + "check the processor and graphics performance, RAM capacity, SSD storage, "
+                "display quality, cooling, battery life, warranty, and upgrade options. "
+                "For gaming, give particular attention to the dedicated GPU, cooling, and display refresh rate. "
+                "I can confirm specific specifications only when they are present in the product catalogue."
             )
 
-        if intent in {"product_detail", "product_price"}:
-            # A product name should be present after follow-up resolution.
-            generic_reference = re.search(
-                r"\b(this|that|first|second|third|it)\s+(?:product|item|one)\b",
-                message.lower(),
-            )
-            if generic_reference or not re.search(
-                r"\b(laptop|phone|mobile|smartphone|tablet|camera|tv|monitor|printer|"
-                r"headphone|earbud|gaming|item-\d+)\b",
-                message.lower(),
-            ):
-                return "Which product would you like details or pricing for? Please mention its name."
-
-        if intent in {"product_detail", "product_price"}:
-            # Both requests use the exact catalogue match; price responses may
-            # include the accompanying details and available variant information.
+        if intent in {"product_detail", "product_price", "product_stock"}:
+            # The detail endpoint includes catalogue description, variants and
+            # per-variant stock, so it is the source for colour and availability
+            # questions as well as ordinary specification/price questions.
             return handle_product_detail_request(message)
 
-        # product_stock must use the same live catalogue response as product listing.
-        # The Product Service supplies variant colors and per-variant stock values;
-        # handle_product_request formats those fields for the customer.
         try:
             response = handle_product_request(message=message)
             if not response:

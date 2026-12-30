@@ -97,7 +97,7 @@ class Stage3ProductFollowupTests(unittest.TestCase):
     def test_alternative_search_does_not_repeat_the_unavailable_product(self):
         handler = ProductHandler()
         catalogue_response = (
-            "Here are matching products:\\n"
+            "Here are matching products:\n"
             "- Gaming Laptop Pro | Price: ₹75,000\\n"
             "- Laptop | Price: ₹55,000"
         )
@@ -125,7 +125,7 @@ class Stage3ProductFollowupTests(unittest.TestCase):
         handler = ProductHandler()
         with patch(
             "app.intents.product_handler.handle_product_detail_request",
-            return_value="Gaming Laptop Pro\\nDescription: Gaming laptop",
+            return_value="Gaming Laptop Pro\nDescription: Gaming laptop",
         ):
             response = handler.handle(None, "Does Gaming Laptop Pro have enough storage?")
         self.assertIn("Storage information is not provided", response)

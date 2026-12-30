@@ -68,10 +68,7 @@ class ProductHandler(BaseIntentHandler):
             "Weight", "Warranty", "Available colors", "Available colours",
             "Total available stock",
         ]
-        attributes = [
-            label for label in preferred_order
-            if label in left or label in right
-        ]
+        attributes = preferred_order
         table_rows = [
             "| Attribute | " + products[0]["name"] + " | " + products[1]["name"] + " |",
             "|---|---|---|",

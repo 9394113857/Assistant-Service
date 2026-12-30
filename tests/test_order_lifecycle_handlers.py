@@ -278,6 +278,21 @@ class OrderLifecycleHandlerTests(unittest.TestCase):
             result = OrderHandler().handle(7, "Is order #2037 shipped?")
         self.assertEqual(result, "Order #2037 is currently shipped.")
 
+    @patch("app.intents.order_handler.ORDER_SERVICE_URL", "https://orders.example.com")
+    @patch("app.intents.order_handler.requests.get")
+    def test_latest_payment_status_discloses_when_service_has_no_payment_field(self, get):
+        list_response = Mock(status_code=200)
+        list_response.json.return_value = {"orders": [{"order_id": 2037, "status": "placed"}]}
+        detail_response = Mock(status_code=200)
+        detail_response.json.return_value = {"order_id": 2037, "status": "placed"}
+        get.side_effect = [list_response, detail_response]
+        with self._request_context():
+            result = OrderHandler().handle(7, "What is the payment status of my latest order?")
+        self.assertIn("Order #2037", result)
+        self.assertIn("did not provide a payment status", result)
+        self.assertNotIn("Your recent orders", result)
+        self.assertEqual(get.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

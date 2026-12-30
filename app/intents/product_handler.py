@@ -13,6 +13,11 @@ class ProductHandler(BaseIntentHandler):
         normalized = (message or "").lower()
 
         if intent == "product_compare":
+            if re.search(r"\b(?:it|this one|that one)\b", normalized):
+                return (
+                    "Which product are you referring to? Please name it and the other "
+                    "product you would like me to compare."
+                )
             if re.search(r"\bbetter\b", normalized) and not re.search(
                 r"\b(and|versus|vs\.?|compared with|against)\b",
                 normalized,

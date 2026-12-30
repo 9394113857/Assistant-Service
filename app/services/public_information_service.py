@@ -160,7 +160,7 @@ def get_general_knowledge(message):
     """Answer factual questions; resolve country capitals with resilient providers."""
     question = (message or "").strip()
     component_match = re.search(
-        r"\\bwhat does (ram|memory|ssd|storage|cpu|processor|gpu|graphics) do\\b",
+        r"\bwhat does (ram|memory|ssd|storage|cpu|processor|gpu|graphics) do\b",
         question,
         flags=re.IGNORECASE,
     )

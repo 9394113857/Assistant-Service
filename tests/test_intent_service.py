@@ -43,6 +43,9 @@ class IntentServiceTests(unittest.TestCase):
             "show laptops": "product_category",
             "do you have any smartphones": "product_category",
             "show me headphones": "product_category",
+            "Hi! My name is Raghu. I'm looking for a gaming laptop with a budget of ₹60,000. Show me matching products with their prices and Add to Cart options.": "cheaper_product",
+            "Show me gaming laptops within my ₹60,000 budget with Add to Cart buttons.": "cheaper_product",
+            "Search the live product catalogue for all gaming laptops with Add to Cart controls.": "product_category",
             "i am looking for an affordable laptop for programming": "product_advice",
             "i need a budget laptop": "cheaper_product",
             "suggest good phones": "recommend_product",
@@ -69,6 +72,7 @@ class IntentServiceTests(unittest.TestCase):
             "remove Gaming Laptop Pro from my cart": "remove_from_cart",
             "delete an item from my basket": "remove_from_cart",
             "show my cart": "view_cart",
+            "Show me Gaming Laptop Pro and display its Add to Cart button": "add_to_cart",
             "calculate 10% discount on my cart": "calculate_cart_discount",
             "what if I get ₹5,000 off my cart": "calculate_cart_discount",
         }

@@ -268,6 +268,16 @@ class OrderLifecycleHandlerTests(unittest.TestCase):
         self.assertIn("Proceed to Checkout button", result)
         self.assertNotIn("checkout_id:", result)
 
+    @patch("app.intents.order_handler.ORDER_SERVICE_URL", "https://orders.example.com")
+    @patch("app.intents.order_handler.requests.get")
+    def test_non_cancellation_status_question_reports_actual_status(self, get):
+        response = Mock(status_code=200)
+        response.json.return_value = {"order_id": 2037, "status": "shipped"}
+        get.return_value = response
+        with self._request_context():
+            result = OrderHandler().handle(7, "Is order #2037 shipped?")
+        self.assertEqual(result, "Order #2037 is currently shipped.")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -293,6 +293,17 @@ class OrderLifecycleHandlerTests(unittest.TestCase):
         self.assertNotIn("Your recent orders", result)
         self.assertEqual(get.call_count, 2)
 
+    @patch("app.intents.order_handler.ORDER_SERVICE_URL", "https://orders.example.com")
+    @patch("app.intents.order_handler.requests.get")
+    def test_generic_order_status_question_does_not_fall_back_to_recent_orders(self, get):
+        response = Mock(status_code=200)
+        response.json.return_value = {"order_id": 2037, "status": "processing"}
+        get.return_value = response
+        with self._request_context():
+            result = OrderHandler().handle(7, "What is order #2037's status?")
+        self.assertEqual(result, "Order #2037 is currently processing.")
+        self.assertEqual(get.call_args.args[0], "https://orders.example.com/api/orders/2037")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -37,7 +37,31 @@ class ProductHandler(BaseIntentHandler):
             )
 
         if intent == "product_alternatives":
-            catalogue_reply = handle_product_request(message)
+            excluded_match = re.search(
+                r"\bexclude product\s*:\s*(.+?)(?:[.!?]|$)",
+                message or "",
+                re.IGNORECASE,
+            )
+            search_message = (
+                (message or "")[:excluded_match.start()].strip()
+                if excluded_match
+                else message
+            )
+            catalogue_reply = handle_product_request(search_message)
+            if excluded_match and catalogue_reply:
+                excluded_name = excluded_match.group(1).strip().casefold()
+                product_lines = [
+                    line for line in catalogue_reply.splitlines()
+                    if re.match(r"^\s*-\s*.+?\s*\|\s*Price\s*:", line)
+                    and re.match(r"^\s*-\s*(.+?)\s*\|\s*Price\s*:", line).group(1).strip().casefold() != excluded_name
+                ]
+                if not product_lines:
+                    return (
+                        f"I couldn't find another matching product after excluding "
+                        f"{excluded_match.group(1).strip()}. I won't repeat it as an alternative."
+                    )
+                heading = "Here are other matching catalogue options:\n"
+                return heading + "\n".join(product_lines)
             if catalogue_reply:
                 return (
                     "Here are the available catalogue options related to your request. "

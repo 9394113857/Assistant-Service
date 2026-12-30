@@ -625,6 +625,9 @@ expectation.
 **Prompt:**\
 \> Is order \[CUSTOMER_A_CANCELLABLE_ORDER_ID\] cancelled now?
 
+\> Is order 2037 cancelled now?
+
+
 **Expected response / behaviour:** Reads actual current status; does not
 infer success from prior request.
 

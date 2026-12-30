@@ -94,6 +94,28 @@ class Stage3ProductFollowupTests(unittest.TestCase):
         self.assertIn("SSD storage", response)
         self.assertNotIn("what is your approximate budget", response.lower())
 
+    def test_alternative_search_does_not_repeat_the_unavailable_product(self):
+        handler = ProductHandler()
+        catalogue_response = (
+            "Here are matching products:\\n"
+            "- Gaming Laptop Pro | Price: ₹75,000\\n"
+            "- Laptop | Price: ₹55,000"
+        )
+        with patch(
+            "app.intents.product_handler.handle_product_request",
+            return_value=catalogue_response,
+        ) as catalogue:
+            response = handler.handle(
+                None,
+                "Find alternatives to gaming laptop within ₹80,000. "
+                "Exclude product: Gaming Laptop Pro",
+            )
+        self.assertIn("- Laptop | Price: ₹55,000", response)
+        self.assertNotIn("Gaming Laptop Pro", response)
+        catalogue.assert_called_once_with(
+            "Find alternatives to gaming laptop within ₹80,000."
+        )
+
     def test_single_product_comparison_followup_asks_for_the_other_product(self):
         handler = ProductHandler()
         response = handler.handle(None, "Is Gaming Laptop Pro better?")

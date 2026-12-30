@@ -162,6 +162,14 @@ def _detect_rule_intent(message: str):
     ):
         return "product_detail", 0.97, "rule_v6"
 
+    # Named model searches should reach the exact catalogue lookup even when
+    # the model name is not one of the known generic product categories.
+    if re.search(
+        r"\b(?:show me|find|search for|do you have)\s+[a-z][a-z0-9-]*\s+[a-z]*\d+[a-z0-9-]*\b",
+        msg,
+    ):
+        return "product_detail", 0.97, "rule_v6"
+
     if re.search(r"\b(price|cost|how much)\b", msg) and re.search(
         r"\b(product|item|this|that|it|laptop|phone|mobile|smartphone|tablet|camera|tv)\b",
         msg,

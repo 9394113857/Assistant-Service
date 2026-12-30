@@ -107,7 +107,7 @@ class Stage3ProductFollowupTests(unittest.TestCase):
         handler = ProductHandler()
         catalogue_response = (
             "Here are matching products:\n"
-            "- Gaming Laptop Pro | Price: ₹75,000\\n"
+            "- Gaming Laptop Pro | Price: ₹75,000\n"
             "- Laptop | Price: ₹55,000"
         )
         with patch(

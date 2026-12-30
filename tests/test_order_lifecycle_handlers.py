@@ -256,6 +256,18 @@ class OrderLifecycleHandlerTests(unittest.TestCase):
         self.assertIn("Order #2037 | Status: placed", result)
         self.assertIn("[/ORDER_CARDS]", result)
 
+    @patch("app.intents.checkout_handler.CART_SERVICE_URL", "https://cart.example.com")
+    @patch("app.intents.checkout_handler.ORDER_SERVICE_URL", "https://orders.example.com")
+    @patch("app.intents.checkout_handler.requests.get")
+    def test_chat_confirmation_without_checkout_form_guides_to_interactive_checkout(self, get):
+        response = Mock(status_code=200)
+        response.json.return_value = [{"name": "Item-21", "quantity": 1, "price": 21000}]
+        get.return_value = response
+        with self._request_context():
+            result = CheckoutHandler().handle(7, "Confirm checkout")
+        self.assertIn("Proceed to Checkout button", result)
+        self.assertNotIn("checkout_id:", result)
+
 
 if __name__ == "__main__":
     unittest.main()

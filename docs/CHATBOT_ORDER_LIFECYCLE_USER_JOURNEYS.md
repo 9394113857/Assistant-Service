@@ -75,32 +75,6 @@ Cancellation is a two-step flow. Selecting a Cancel action opens the flow inside
 - The Cart/Order Service should only report success after Product Service confirms stock restoration.
 - If cancellation fails or stock does not return to the expected value, capture the chatbot response and service logs. Do not manually adjust stock as part of this chatbot test.
 
-## 4. Explicit checkout confirmation and order placement
-
-| Step | User message | Expected chatbot response / behavior | Verification |
-|---|---|---|---|
-| 4.1 | `CONFIRM CHECKOUT checkout_id: <checkout-id> cart_hash: <cart-hash> contact: <contact-number> address: <full-delivery-address>` | On success, returns an order number and confirms that the order was placed. **Observed:** `Your order #2031 has been placed successfully. Stock is deducted for the confirmed items.` | Run `Show my orders` and confirm the new order is listed with status `placed`. |
-| 4.2 | `Show my orders` | Lists the authenticated user's recent orders, their order numbers, statuses, and totals. | Confirm the new order number appears. |
-| 4.3 | `Show order 2031 details` (replace with the current order number) | **Observed for #2031:** order status `placed`, total ₹75,000, Product ID 1, Variant ID 1, Quantity 1, Price ₹75,000. | Verify order item, variant, quantity, and amount against the checkout preview. |
-
-## 5. Cancellation confirmation and inventory restoration
-
-Cancellation is a two-step confirmation flow. The first message only requests cancellation.
-
-| Step | User message | Expected chatbot response / behavior | Verification |
-|---|---|---|---|
-| 5.1 | `Cancel order #<order-number>` | Asks for explicit confirmation, e.g. `Please confirm: do you want me to cancel order #2031? Reply exactly: CONFIRM CANCEL ORDER #2031. No cancellation has been submitted yet.` | At this point the order is not cancelled and stock must not yet be restored. |
-| 5.2 | `CONFIRM CANCEL ORDER #<order-number>` | On success, confirms cancellation and Product Service stock restoration. **Observed:** `Order #2031 has been cancelled successfully. The Product Service confirmed that the ordered variant stock was restored.` | Check order status and then query the product list again. |
-| 5.3 | `Show me products` | Lists the product and its updated variant stock. | Compare with the stock captured before checkout. For the observed Gaming Laptop Pro Silver test, stock changed from 5 before checkout, to 4 after order placement, and back to 5 after cancellation. |
-
-### Cancellation safety expectations
-
-- Cancellation must require the exact explicit confirmation phrase.
-- Before confirmation, no cancellation or stock restoration should occur.
-- A successful cancellation must not restore stock more than once, including when a confirmation is retried.
-- The Cart/Order Service should only report success after Product Service confirms the stock restoration.
-- If cancellation fails or stock does not return to the expected value, capture the chatbot response and service logs. Do not manually adjust stock as part of this chatbot test.
-
 ## 6. Logout and guest-state recheck
 
 The logout UI action is performed in the Angular storefront, not by inventing a chatbot command.
@@ -149,12 +123,12 @@ The chatbot cart, checkout preview, and placed order #2031 showed ₹75,000. The
 - [ ] Login enables add-to-cart.
 - [ ] Add-to-cart does not deduct stock.
 - [ ] View-cart contents match the storefront.
-- [ ] Checkout preview does not create an order.
+- [ ] Cart review does not create an order; checkout-page success is required.
 - [ ] Invalid / failed checkout returns a clear error and does not create a duplicate order.
-- [ ] Explicit checkout confirmation creates one order.
+- [ ] Successful checkout-page submission creates one order and redirects to My Orders.
 - [ ] Order list and order details show the new order.
-- [ ] Cancellation request alone does not cancel the order.
-- [ ] Explicit cancellation confirmation cancels the order.
+- [ ] Selecting Cancel opens an in-chat review; no cancellation occurs before confirmation.
+- [ ] Confirm Cancellation cancels the order only after explicit customer confirmation.
 - [ ] Product Service confirms stock restoration.
 - [ ] Retried cancellation does not restore stock twice.
 - [ ] Logout clears authenticated UI state.

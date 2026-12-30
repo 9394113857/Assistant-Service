@@ -106,10 +106,8 @@ class CheckoutHandler(BaseIntentHandler):
                 or not address
             ):
                 return (
-                    "I still need the checkout reference and valid delivery details. "
-                    "Please use the exact checkout_id from your checkout summary: "
-                    "CONFIRM CHECKOUT checkout_id: YOUR_CHECKOUT_ID cart_hash: YOUR_CART_HASH "
-                    "contact: 9876543210 address: Your full delivery address."
+                    "Please use the Proceed to Checkout button below to enter your delivery details securely. "
+                    "No order has been placed yet."
                 )
 
             # A non-empty cart must still match the exact preview the customer confirmed.

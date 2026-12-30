@@ -13,6 +13,14 @@ class ProductHandler(BaseIntentHandler):
         normalized = (message or "").lower()
 
         if intent == "product_compare":
+            if re.search(r"\\bbetter\\b", normalized) and not re.search(
+                r"\\b(and|versus|vs\\.?|compared with|against)\\b",
+                normalized,
+            ):
+                return (
+                    "I can help compare that product. Which other product would you like "
+                    "to compare it with?"
+                )
             # A request contrasting gaming and regular laptops should retrieve
             # the full laptop category, not apply the remembered gaming filter.
             if re.search(
@@ -72,7 +80,25 @@ class ProductHandler(BaseIntentHandler):
             # The detail endpoint includes catalogue description, variants and
             # per-variant stock, so it is the source for colour and availability
             # questions as well as ordinary specification/price questions.
-            return handle_product_detail_request(message)
+            details = handle_product_detail_request(message)
+            requested_fields = (
+                ("storage", "Storage"),
+                ("ram", "RAM"),
+                ("memory", "Memory"),
+                ("processor", "Processor"),
+                ("graphics", "Graphics"),
+                ("gpu", "GPU"),
+                ("display", "Display"),
+                ("battery", "Battery"),
+                ("weight", "Weight"),
+            )
+            for keyword, label in requested_fields:
+                if keyword in normalized and not re.search(
+                    r"(?im)^" + re.escape(label) + r"\\s*:",
+                    details,
+                ) and not details.lower().startswith("i couldn't find"):
+                    details += f"\\n{label} information is not provided in the current product catalogue."
+            return details
 
         try:
             response = handle_product_request(message=message)

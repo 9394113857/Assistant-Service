@@ -155,19 +155,33 @@ class Stage3ProductFollowupTests(unittest.TestCase):
             response = handler.handle(None, "Does Gaming Laptop Pro have enough storage?")
         self.assertIn("Storage information is not provided", response)
 
-    def test_regular_laptop_comparison_does_not_apply_only_gaming_filter(self):
+    def test_regular_laptop_comparison_uses_catalogue_specs_for_both_products(self):
         handler = ProductHandler()
         with patch(
             "app.intents.product_handler.handle_product_request",
-            return_value="- Gaming Laptop Pro | Price: ₹75,000\n- Laptop | Price: ₹55,000",
-        ) as catalogue:
+            return_value=(
+                "Here are matching laptops:\n"
+                "- Gaming Laptop Pro | Price: ₹75,000 | Category: Electronics\n"
+                "- Laptop | Price: ₹55,000 | Category: Uncategorized"
+            ),
+        ) as catalogue, patch(
+            "app.intents.product_handler.handle_product_detail_request",
+            side_effect=[
+                "Product: Gaming Laptop Pro\nRAM: 16 GB\nStorage: 512 GB SSD",
+                "Product: Laptop\nRAM: 8 GB",
+            ],
+        ) as details:
             response = handler.handle(
                 None,
                 "Compare the gaming laptop and regular laptop you found.",
             )
+        self.assertIn("catalogue-backed comparison", response)
         self.assertIn("Gaming Laptop Pro", response)
-        self.assertIn("Laptop | Price", response)
+        self.assertIn("| RAM | 16 GB | 8 GB |", response)
+        self.assertIn("| Storage | 512 GB SSD | Not listed in catalogue |", response)
         catalogue.assert_called_once_with("show me laptops")
+        details.assert_any_call("Gaming Laptop Pro")
+        details.assert_any_call("Laptop")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,113 @@
+import unittest
+from unittest.mock import patch
+
+from app.intents.product_handler import ProductHandler
+from app.services.followup_resolver import resolve_followup
+from app.services.intent_service import _detect_rule_intent
+
+
+class Stage3ProductFollowupTests(unittest.TestCase):
+
+    def test_single_product_pronouns_resolve_to_the_latest_product(self):
+        history = [
+            "assistant: Here are matching products:\n- Gaming Laptop Pro | Price: ₹75,000"
+        ]
+        self.assertEqual(
+            resolve_followup("Does it have enough storage for gaming?", history),
+            "Does Gaming Laptop Pro have enough storage for gaming?",
+        )
+        self.assertEqual(
+            resolve_followup("What should I check before choosing this laptop?", history),
+            "What should I check before choosing Gaming Laptop Pro?",
+        )
+
+    def test_multiple_products_are_not_guessed_from_a_pronoun(self):
+        history = [
+            "assistant: Here are matching products:\n"
+            "- Gaming Laptop Pro | Price: ₹75,000\n"
+            "- Laptop | Price: ₹55,000"
+        ]
+        self.assertEqual(
+            resolve_followup("Does it have enough storage?", history),
+            "Does it have enough storage?",
+        )
+
+    def test_variant_stock_and_specification_questions_have_product_intents(self):
+        cases = {
+            "What colours are available for Item-21?": "product_detail",
+            "Is Item-21 in stock?": "product_stock",
+            "Does Gaming Laptop Pro have enough storage for gaming?": "product_detail",
+            "What should I check before choosing Gaming Laptop Pro?": "product_advice",
+            "Find a laptop for office work under ₹55,000.": "product_advice",
+            "If Gaming Laptop Pro is unavailable, suggest another option.": "product_alternatives",
+            "Compare the gaming laptop and regular laptop you found.": "product_compare",
+        }
+        for message, expected in cases.items():
+            with self.subTest(message=message):
+                intent, confidence, _ = _detect_rule_intent(message)
+                self.assertEqual(intent, expected)
+                self.assertGreaterEqual(confidence, 0.95)
+
+    def test_ram_definition_is_general_knowledge_not_product_search(self):
+        intent, _, _ = _detect_rule_intent("What does RAM do in a laptop?")
+        self.assertEqual(intent, "general_knowledge")
+
+    def test_stock_and_variant_questions_use_product_detail_lookup(self):
+        handler = ProductHandler()
+        with patch(
+            "app.intents.product_handler.handle_product_detail_request",
+            return_value="Item-21\nAvailable colors:\nBlack: 4 available\nWhite: 6 available",
+        ) as detail_lookup:
+            response = handler.handle(None, "What colours are available for Item-21?")
+        self.assertIn("Black", response)
+        self.assertIn("White", response)
+        detail_lookup.assert_called_once_with("What colours are available for Item-21?")
+
+    def test_stock_question_uses_live_product_detail_lookup(self):
+        handler = ProductHandler()
+        with patch(
+            "app.intents.product_handler.handle_product_detail_request",
+            return_value="Item-21\nTotal available stock: 10",
+        ) as detail_lookup:
+            response = handler.handle(None, "Is Item-21 in stock?")
+        self.assertIn("Total available stock: 10", response)
+        detail_lookup.assert_called_once()
+
+    def test_office_laptop_budget_question_searches_catalogue(self):
+        handler = ProductHandler()
+        with patch(
+            "app.intents.product_handler.handle_product_request",
+            return_value="Here are matching laptops:\n- Laptop | Price: ₹55,000",
+        ) as catalogue:
+            response = handler.handle(None, "Find a laptop for office work under ₹55,000.")
+        self.assertIn("₹55,000", response)
+        catalogue.assert_called_once_with("Find a laptop for office work under ₹55,000.")
+
+    def test_product_advice_returns_a_checklist_instead_of_onboarding(self):
+        handler = ProductHandler()
+        response = handler.handle(
+            None,
+            "What should I check before choosing Gaming Laptop Pro?",
+        )
+        self.assertIn("Gaming Laptop Pro", response)
+        self.assertIn("RAM capacity", response)
+        self.assertIn("SSD storage", response)
+        self.assertNotIn("what is your approximate budget", response.lower())
+
+    def test_regular_laptop_comparison_does_not_apply_only_gaming_filter(self):
+        handler = ProductHandler()
+        with patch(
+            "app.intents.product_handler.handle_product_request",
+            return_value="- Gaming Laptop Pro | Price: ₹75,000\n- Laptop | Price: ₹55,000",
+        ) as catalogue:
+            response = handler.handle(
+                None,
+                "Compare the gaming laptop and regular laptop you found.",
+            )
+        self.assertIn("Gaming Laptop Pro", response)
+        self.assertIn("Laptop | Price", response)
+        catalogue.assert_called_once_with("show me laptops")
+
+
+if __name__ == "__main__":
+    unittest.main()

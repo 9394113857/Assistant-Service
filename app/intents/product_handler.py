@@ -8,6 +8,82 @@ from app.services.tool_router import handle_product_request
 
 class ProductHandler(BaseIntentHandler):
 
+    @staticmethod
+    def _catalogue_product_rows(catalogue_reply: str) -> list[dict[str, str]]:
+        products = []
+        for line in (catalogue_reply or "").splitlines():
+            match = re.match(
+                r"^\s*-\s*(.+?)\s*\|\s*Price\s*:\s*([^|]+?)(?:\s*\|\s*Category\s*:\s*([^|]+))?(?:\s*\|.*)?$",
+                line,
+                re.IGNORECASE,
+            )
+            if not match:
+                continue
+            name = match.group(1).strip().strip("*").strip()
+            price = match.group(2).strip()
+            category = (match.group(3) or "").strip()
+            if name:
+                products.append({"name": name, "price": price, "category": category})
+        return products
+
+    @staticmethod
+    def _detail_fields(product: dict[str, str]) -> dict[str, str]:
+        fields = {
+            "Price": product.get("price") or "Not listed",
+            "Category": product.get("category") or "Not listed",
+        }
+        details = handle_product_detail_request(product["name"])
+        if not details or details.lower().startswith("i couldn't find"):
+            return fields
+
+        allowed_labels = {
+            "description", "processor", "ram", "memory", "storage", "graphics",
+            "gpu", "display", "screen", "battery", "weight", "warranty",
+            "available colors", "available colours", "total available stock",
+        }
+        for line in details.splitlines():
+            if ":" not in line:
+                continue
+            label, value = line.split(":", 1)
+            label = label.strip()
+            if label.casefold() in allowed_labels and value.strip():
+                fields[label] = value.strip()
+        return fields
+
+    def _compare_products(self, catalogue_reply: str) -> str:
+        products = self._catalogue_product_rows(catalogue_reply)[:2]
+        if len(products) < 2:
+            if products:
+                return (
+                    f"I found {products[0]['name']} but no second matching product to compare "
+                    "in the current catalogue. Tell me the other product name and I can compare them."
+                )
+            return catalogue_reply or "I couldn't find two matching products to compare."
+
+        left = self._detail_fields(products[0])
+        right = self._detail_fields(products[1])
+        preferred_order = [
+            "Price", "Category", "Description", "Processor", "RAM", "Memory",
+            "Storage", "Graphics", "GPU", "Display", "Screen", "Battery",
+            "Weight", "Warranty", "Available colors", "Available colours",
+            "Total available stock",
+        ]
+        attributes = [
+            label for label in preferred_order
+            if label in left or label in right
+        ]
+        table_rows = [
+            "| Attribute | " + products[0]["name"] + " | " + products[1]["name"] + " |",
+            "|---|---|---|",
+        ]
+        for label in attributes:
+            left_value = left.get(label, "Not listed in catalogue")
+            right_value = right.get(label, "Not listed in catalogue")
+            left_value = re.sub(r"\s+", " ", left_value).replace("|", "/")
+            right_value = re.sub(r"\s+", " ", right_value).replace("|", "/")
+            table_rows.append(f"| {label} | {left_value} | {right_value} |")
+        return "Here's a catalogue-backed comparison. Missing specifications are marked as not listed:\n" + "\n".join(table_rows)
+
     def handle(self, user_id: int, message: str) -> str:
         intent, _, _ = detect_intent(message)
         normalized = (message or "").lower()
@@ -35,11 +111,7 @@ class ProductHandler(BaseIntentHandler):
                 catalogue_reply = handle_product_request("show me laptops")
             else:
                 catalogue_reply = handle_product_request(message)
-            return (
-                "Side-by-side product comparison is not available in chat yet. "
-                "I can still show the relevant catalogue options so you can choose products to compare:\n"
-                f"{catalogue_reply}"
-            )
+            return self._compare_products(catalogue_reply)
 
         if intent == "product_alternatives":
             excluded_match = re.search(

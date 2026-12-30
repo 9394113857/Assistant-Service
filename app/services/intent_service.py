@@ -188,7 +188,7 @@ def _detect_rule_intent(message: str):
     # Purchase-history recommendations are private account operations. Keep
     # them separate from public catalogue recommendations for guests.
     if re.search(
-        r"\b(recommend|suggest)\\b.*\\b(?:based on my (?:previous |past )?(?:orders|history|purchases)|"
+        r"\b(recommend|suggest)\b.*\b(?:based on my (?:previous |past )?(?:orders|history|purchases)|"
         r"from my (?:previous |past )?(?:orders|purchases))\\b",
         msg,
     ):

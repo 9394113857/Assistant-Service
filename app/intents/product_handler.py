@@ -32,7 +32,10 @@ class ProductHandler(BaseIntentHandler):
             "Price": product.get("price") or "Not listed",
             "Category": product.get("category") or "Not listed",
         }
-        details = handle_product_detail_request(product["name"])
+        try:
+            details = handle_product_detail_request(product["name"])
+        except Exception:
+            return fields
         if not details or details.lower().startswith("i couldn't find"):
             return fields
 

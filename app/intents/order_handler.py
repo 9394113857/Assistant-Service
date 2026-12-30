@@ -47,6 +47,14 @@ class OrderHandler(BaseIntentHandler):
             has_order_context = bool(
                 detail_match or re.search(r"\b(order|latest|last|recent)\b", text)
             )
+            tracking_request = bool(re.search(
+                r"\b(track|tracking|shipment|parcel|package|delivery)\b", text
+            ))
+            # Delivery/shipment questions need shipment fields, not just the order lifecycle state.
+            if tracking_request:
+                return self._tracking_status(
+                    base, headers, detail_match.group(1) if detail_match else None
+                )
             has_explicit_status = bool(re.search(
                 r"\b(cancelled|canceled|placed|processing|shipped|delivered|order status|status of order)\b",
                 text,
@@ -59,8 +67,6 @@ class OrderHandler(BaseIntentHandler):
                     base, headers, detail_match.group(1) if detail_match else None,
                     cancellation_check=("cancelled" in text or "canceled" in text),
                 )
-            if re.search(r"\b(track|tracking|shipment|parcel|package|delivery)\b", text):
-                return self._tracking_status(base, headers, detail_match.group(1) if detail_match else None)
             if re.search(r"\b(details?|items?)\b", text):
                 if detail_match:
                     return self._details(base, headers, detail_match.group(1))

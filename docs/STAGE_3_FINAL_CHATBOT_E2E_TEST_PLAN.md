@@ -535,22 +535,17 @@ expectation.
 **Prompt:**\
 \> Proceed to checkout with the items in my cart.
 
-**Expected response / behaviour:** Correct checkout summary; no skipped
-validation; stop before real payment.
+**Expected response / behaviour:** Shows the cart review and a **Proceed to Checkout** button. Clicking the button navigates to the authenticated checkout page with the saved cart item IDs. Opening checkout does not create an order.
 
-**Pass check:** The actual response and relevant UI state match the
-expectation.
+**Pass check:** Verify the selected cart item IDs and total. No order exists before secure checkout submission.
 
 ### A14
 
-**Prompt:**\
-\> Confirm checkout now.
+**Action:** On the secure checkout page, submit one valid sandbox/test checkout. If testing retry/idempotency, repeat only within the safe test environment.
 
-**Expected response / behaviour:** Repeated/rapid confirmation cannot
-create duplicate orders.
+**Expected response / behaviour:** Exactly one order is created after the checkout service confirms success. The customer is redirected to My Orders. A chat message such as “Confirm checkout now” alone must not create an order; the assistant directs the customer to the **Proceed to Checkout** button.
 
-**Pass check:** The actual response and relevant UI state match the
-expectation.
+**Pass check:** Verify one persisted order and no duplicate. Never use real payment credentials.
 
 ### A15
 

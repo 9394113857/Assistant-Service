@@ -296,111 +296,55 @@ class CartHandler(BaseIntentHandler):
             return "Cart service returned invalid cart data."
 
     def _add_to_cart(self, cart_url, headers, message):
+        """Return a catalogue-backed card; Angular performs the add after explicit confirmation."""
         if not PRODUCT_SERVICE_URL:
             return "Product service is not configured. Please check PRODUCT_SERVICE_URL."
-
         try:
-            catalogue_response = requests.get(
-                PRODUCT_SERVICE_URL, timeout=PRODUCT_REQUEST_TIMEOUT
-            )
+            catalogue_response = requests.get(PRODUCT_SERVICE_URL, timeout=PRODUCT_REQUEST_TIMEOUT)
             catalogue_response.raise_for_status()
             products = catalogue_response.json()
             if not isinstance(products, list):
                 return "Product service returned an unexpected catalogue response."
-
             normalized = (message or "").casefold()
             matches = [
                 product for product in products
-                if isinstance(product, dict)
-                and product.get("name")
-                and re.search(
-                    r"(?<![a-z0-9])" + re.escape(str(product["name"]).casefold()) + r"(?![a-z0-9])",
-                    normalized,
-                )
+                if isinstance(product, dict) and product.get("name")
+                and re.search(r"(?<![a-z0-9])" + re.escape(str(product["name"]).casefold()) + r"(?![a-z0-9])", normalized)
             ]
             if not matches:
-                return (
-                    "Which product would you like to add? Please provide its exact "
-                    "name from the product catalogue."
-                )
-
+                return "I couldn't match that product to the catalogue. Choose a product from the displayed catalogue."
             product = max(matches, key=lambda item: len(str(item.get("name", ""))))
+            name, price = str(product.get("name", "Product")), product.get("price")
+            if product.get("id") is None or price is None:
+                return "This product is missing required catalogue details. Please try another product."
             variants = product.get("variants")
-            if not isinstance(variants, list) or not variants:
-                return (
-                    f"{product.get('name')} does not have a selectable color variant "
-                    "in the current catalogue. Please choose another product for now."
-                )
-
-            color_matches = [
-                variant for variant in variants
-                if isinstance(variant, dict)
-                and variant.get("color")
-                and re.search(
-                    r"(?<![a-z0-9])" + re.escape(str(variant["color"]).casefold()) + r"(?![a-z0-9])",
-                    normalized,
-                )
+            if not isinstance(variants, list):
+                variants = []
+            available = [
+                v for v in variants if isinstance(v, dict) and v.get("variant_id") is not None
+                and v.get("color") and (not isinstance(v.get("stock"), int) or v.get("stock") > 0)
             ]
+            if not available:
+                return f"{name} currently has no available colour variants."
+            color_matches = [
+                v for v in available
+                if re.search(r"(?<![a-z0-9])" + re.escape(str(v["color"]).casefold()) + r"(?![a-z0-9])", normalized)
+            ]
+            quantity_match = re.search(r"\bquantity\s*(?:of\s*)?(\d+)\b|\b(\d+)\s*(?:units?|items?)\b", normalized)
+            requested_quantity = int(next(g for g in quantity_match.groups() if g)) if quantity_match else 1
+            if requested_quantity < 1:
+                return "Please choose a quantity greater than zero."
             if len(color_matches) == 1:
-                variant = color_matches[0]
-            elif len(variants) == 1:
-                variant = variants[0]
-            else:
-                colors = ", ".join(
-                    str(v.get("color")) for v in variants
-                    if isinstance(v, dict) and v.get("color")
-                )
-                return (
-                    f"Which color of {product.get('name')} would you like? "
-                    f"Available colors: {colors}."
-                )
-
-            quantity_match = re.search(
-                r"\bquantity\s*(?:of\s*)?(\d+)\b|\b(\d+)\s*(?:units?|items?)\b",
-                normalized,
-            )
-            quantity = int(next(group for group in quantity_match.groups() if group)) if quantity_match else 1
-            if quantity < 1:
-                return "Please specify a quantity greater than zero."
-
-            stock = variant.get("stock")
-            if isinstance(stock, int):
-                if stock <= 0:
-                    return f"{product.get('name')} in {variant.get('color')} is out of stock."
-                if quantity > stock:
-                    return (
-                        f"Only {stock} unit(s) of {product.get('name')} in "
-                        f"{variant.get('color')} are available."
-                    )
-
-            payload = {
-                "product_id": product.get("id"),
-                "variant_id": variant.get("variant_id"),
-                "name": product.get("name"),
-                "color": variant.get("color"),
-                "price": product.get("price"),
-                "quantity": quantity,
-            }
-            if any(payload.get(key) is None for key in ("product_id", "variant_id", "price")):
-                return "The selected product is missing required catalogue details. Please contact support."
-
-            response = requests.post(
-                cart_url,
-                json=payload,
-                headers=headers,
-                timeout=PRODUCT_REQUEST_TIMEOUT,
-            )
-            if response.status_code == 401:
-                return "Your session has expired. Please log in again."
-            if response.status_code == 403:
-                return "You are not authorized to add items to this cart."
-            if response.status_code not in {200, 201}:
-                return "Could not add this product to your cart. Please try again later."
-
+                stock = color_matches[0].get("stock")
+                if isinstance(stock, int) and requested_quantity > stock:
+                    return f"Only {stock} unit(s) of {name} in {color_matches[0].get('color')} are available. Choose a valid quantity below."
+            colors = ", ".join(str(v["color"]) for v in available)
+            category = product.get("category")
+            category_text = f" | Category: {category}" if category else ""
             return (
-                f"Added {quantity} × {product.get('name')} "
-                f"({variant.get('color')}) to your cart. "
-                "Stock will be checked and deducted only during checkout."
+                f"Choose a colour and quantity for {name} below. Available colours: {colors}. "
+                f"Review your selection, then confirm the add.\n"
+                f"- {name} | Price: {_format_price(price)}{category_text}"
             )
         except requests.Timeout:
             return "A service took too long to respond. Please try again."

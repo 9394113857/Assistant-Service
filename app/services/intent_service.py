@@ -50,6 +50,10 @@ def _detect_rule_intent(message: str):
     if re.search(r"\b(explain that|in simpler words|in simpler terms|simpler words)\b", msg):
         return "clarification", 0.90, "rule_v4"
 
+    # Basic component explanations are general knowledge, not catalogue searches.
+    if re.search(r"\bwhat does (?:ram|memory|ssd|storage|cpu|processor|gpu|graphics) do\b", msg):
+        return "general_knowledge", 0.97, "rule_v6"
+
     greeting_patterns = (
         r"^(hi+|hello+|hey+|hii+|heyy+)\b",
         r"^(good morning|good afternoon|good evening|good night)\b",
@@ -130,18 +134,33 @@ def _detect_rule_intent(message: str):
         return "view_cart", 0.94, "rule_v4"
 
     if re.search(r"\b(in stock|available in stock|stock availability|how many .*available)\b", msg):
-        return "product_stock", 0.94, "rule_v4"
+        return "product_stock", 0.97, "rule_v6"
+
+    if re.search(r"\b(colou?rs?|variants?|available options)\b", msg) and re.search(
+        r"\b(item[- ]?\d+|laptop|phone|mobile|smartphone|tablet|camera|tv|monitor)\b",
+        msg,
+    ):
+        return "product_detail", 0.97, "rule_v6"
+
+    if re.search(
+        r"\b(storage|ram|memory|processor|graphics|gpu|cpu|display|screen|battery|weight|warranty)\b",
+        msg,
+    ) and re.search(
+        r"\b(laptop|phone|mobile|smartphone|tablet|camera|tv|monitor|item[- ]?\d+)\b",
+        msg,
+    ):
+        return "product_detail", 0.97, "rule_v6"
 
     if re.search(r"\b(compare|comparison|difference between|which is better)\b", msg):
-        return "product_compare", 0.93, "rule_v4"
+        return "product_compare", 0.97, "rule_v6"
 
-    if re.search(r"\b(alternatives?|similar products?|other options)\b", msg):
-        return "product_alternatives", 0.92, "rule_v4"
+    if re.search(r"\b(alternatives?|similar products?|other options|another option)\b", msg):
+        return "product_alternatives", 0.97, "rule_v6"
 
     if re.search(r"\b(details?|specifications?|specs)\b", msg) and re.search(
         r"\b(product|item|laptop|phone|mobile|smartphone|tablet|camera|tv)\b", msg
     ):
-        return "product_detail", 0.92, "rule_v4"
+        return "product_detail", 0.97, "rule_v6"
 
     if re.search(r"\b(price|cost|how much)\b", msg) and re.search(
         r"\b(product|item|this|that|it|laptop|phone|mobile|smartphone|tablet|camera|tv)\b",
@@ -184,11 +203,12 @@ def _detect_rule_intent(message: str):
 
     if re.search(
         r"\b(help me choose|help choosing|choose a suitable|select a product|"
+        r"what should i check|what to check|before choosing|before buying|"
         r"for programming|for office work|for gaming|for photography|for video editing|"
         r"for graphic design|for students?|for daily use|for work)\b",
         msg,
     ):
-        return "product_advice", 0.90, "rule_v4"
+        return "product_advice", 0.97, "rule_v6"
 
     if re.search(r"\b(cheapest|cheaper|lowest[- ]priced|lowest price|least expensive)\b", msg):
         return "cheaper_product", 0.94, "rule_v4"

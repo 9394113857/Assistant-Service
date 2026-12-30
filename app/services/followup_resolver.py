@@ -53,13 +53,16 @@ def resolve_followup(message: str, previous_messages: list) -> str:
 
     # Resolve "this product", "that item", and similar references only when
     # the preceding assistant message contains a concrete product list.
-    reference_match = re.search(
-        r"\b(this|that|the)\s+(?:product|item|one)\b|\bthis one\b|\bthat one\b",
-        message_lower,
+    reference_pattern = (
+        r"\b(?:it|this one|that one)\b|"
+        r"\b(this|that|the)\s+(?:product|item|one|laptop|phone|mobile|smartphone|tablet)\b"
     )
-    if reference_match and products:
+    reference_match = re.search(reference_pattern, message_lower)
+    # Resolve pronouns only when the latest assistant product result contains
+    # exactly one candidate. Multiple products remain ambiguous.
+    if reference_match and len(products) == 1:
         return re.sub(
-            r"\b(this|that|the)\s+(?:product|item|one)\b|\bthis one\b|\bthat one\b",
+            reference_pattern,
             products[0],
             message_text,
             count=1,

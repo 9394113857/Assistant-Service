@@ -151,7 +151,7 @@ def _detect_rule_intent(message: str):
     ):
         return "product_detail", 0.97, "rule_v6"
 
-    if re.search(r"\b(compare|comparison|difference between|which is better)\b", msg):
+    if re.search(r"\b(compare|comparison|difference between|which is better)\b|\bis\s+.+\s+better\b", msg):
         return "product_compare", 0.97, "rule_v6"
 
     if re.search(r"\b(alternatives?|similar products?|other options|another option)\b", msg):

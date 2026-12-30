@@ -146,7 +146,7 @@ def _detect_rule_intent(message: str):
         r"\b(storage|ram|memory|processor|graphics|gpu|cpu|display|screen|battery|weight|warranty)\b",
         msg,
     ) and re.search(
-        r"\b(laptop|phone|mobile|smartphone|tablet|camera|tv|monitor|item[- ]?\d+)\b",
+        r"\b(laptop|phone|mobile|smartphone|tablet|camera|tv|monitor|item[- ]?\d+|it|this|that)\b",
         msg,
     ):
         return "product_detail", 0.97, "rule_v6"

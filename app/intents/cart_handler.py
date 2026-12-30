@@ -337,7 +337,15 @@ class CartHandler(BaseIntentHandler):
             if len(color_matches) == 1:
                 stock = color_matches[0].get("stock")
                 if isinstance(stock, int) and requested_quantity > stock:
-                    return f"Only {stock} unit(s) of {name} in {color_matches[0].get('color')} are available. Choose a valid quantity below."
+                    color = color_matches[0].get("color")
+                    colors = ", ".join(str(v["color"]) for v in available)
+                    category = product.get("category")
+                    category_text = f" | Category: {category}" if category else ""
+                    return (
+                        f"Only {stock} unit(s) of {name} in {color} are available. "
+                        f"Choose a valid quantity below. Available colours: {colors}.\\n"
+                        f"- {name} | Price: {_format_price(price)}{category_text}"
+                    )
             colors = ", ".join(str(v["color"]) for v in available)
             category = product.get("category")
             category_text = f" | Category: {category}" if category else ""

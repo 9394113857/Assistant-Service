@@ -48,7 +48,7 @@ class IntentServiceTests(unittest.TestCase):
             "suggest good phones": "recommend_product",
             "show my orders": "show_orders",
             "display my recent purchases": "show_orders",
-            "recommend products based on my past purchases": "recommend_product",
+            "recommend products based on my past purchases": "recommendation",
             "track my order": "track_order",
             "where is my latest package?": "track_order",
             "check delivery status of my order": "track_order",
@@ -208,7 +208,8 @@ class IntentServiceTests(unittest.TestCase):
     def test_public_product_intents_do_not_require_login(self):
         self.assertNotIn("product_category", LOGIN_REQUIRED_INTENTS)
         self.assertNotIn("cheaper_product", LOGIN_REQUIRED_INTENTS)
-        self.assertIn("recommend_product", LOGIN_REQUIRED_INTENTS)
+        self.assertNotIn("recommend_product", LOGIN_REQUIRED_INTENTS)
+        self.assertIn("recommendation", LOGIN_REQUIRED_INTENTS)
         self.assertIn("show_orders", LOGIN_REQUIRED_INTENTS)
         self.assertIn("add_to_cart", LOGIN_REQUIRED_INTENTS)
         self.assertIn("view_cart", LOGIN_REQUIRED_INTENTS)

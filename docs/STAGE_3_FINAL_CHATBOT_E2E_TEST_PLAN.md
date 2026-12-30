@@ -1,11 +1,11 @@
 # Stage 3 --- Final Chatbot End-to-End Test Plan
 
 **Suggested filename:** `STAGE_3_FINAL_CHATBOT_E2E_TEST_PLAN.md`\
-**Test window:** Tomorrow morning\
+**Test window:** After PRs #115 and #75 are merged and deployed to the test environment\
 **Scope:** Guest and authenticated journeys across Angular-Ecommerce and
 Assistant-Service\
-**Coverage:** 76 checks (30 guest + 30 authenticated + 8 cross-identity
-security + 8 recovery/consistency).
+**Coverage:** 76 baseline checks (30 guest + 30 authenticated + 8 cross-identity
+security + 8 recovery/consistency), plus 12 interactive commerce addendum checks (A31–A42).
 
 ## 1. Test rules and safety
 
@@ -535,22 +535,17 @@ expectation.
 **Prompt:**\
 \> Proceed to checkout with the items in my cart.
 
-**Expected response / behaviour:** Correct checkout summary; no skipped
-validation; stop before real payment.
+**Expected response / behaviour:** Shows the cart review and a **Proceed to Checkout** button. Clicking the button navigates to the authenticated checkout page with the saved cart item IDs. Opening checkout does not create an order.
 
-**Pass check:** The actual response and relevant UI state match the
-expectation.
+**Pass check:** Verify the selected cart item IDs and total. No order exists before secure checkout submission.
 
 ### A14
 
-**Prompt:**\
-\> Confirm checkout now.
+**Action:** On the secure checkout page, submit one valid sandbox/test checkout. If testing retry/idempotency, repeat only within the safe test environment.
 
-**Expected response / behaviour:** Repeated/rapid confirmation cannot
-create duplicate orders.
+**Expected response / behaviour:** Exactly one order is created after the checkout service confirms success. The customer is redirected to My Orders. A chat message such as “Confirm checkout now” alone must not create an order; the assistant directs the customer to the **Proceed to Checkout** button.
 
-**Pass check:** The actual response and relevant UI state match the
-expectation.
+**Pass check:** Verify one persisted order and no duplicate. Never use real payment credentials.
 
 ### A15
 
@@ -858,7 +853,101 @@ concise clarification.
 
 **Expected result:** Accepts refusal; no pressure or interruption.
 
-## 7. Execution record
+## 7. Interactive commerce addendum (A31–A42)
+
+Run these checks after the relevant PRs are merged and deployed to the test environment. Keep the user logged in for A31–A41 and use a separate guest session for A42. Never use a real payment.
+
+### A31 — Product card and variant buttons
+
+**Prompt:** Add Item-21 to my cart.
+
+**Expected:** A product card appears with available colour/variant buttons, stock information, quantity controls and a **Confirm Add to Cart** button. The chat must not require the customer to type the colour. No cart mutation occurs before confirmation.
+
+### A32 — Confirm variant and quantity
+
+**Action:** Select **Black**, set quantity to 2 if stock permits, then click **Confirm Add to Cart**.
+
+**Expected:** The cart receives the selected variant and quantity only after the button is clicked. The chat shows a truthful added-to-cart state and **View Cart**, **Continue Shopping**, and **Proceed to Checkout** actions.
+
+**Pass check:** Verify the saved cart item, variant ID, quantity, price and stock. Reject quantities above available stock.
+
+### A33 — Cart review
+
+**Prompt:** Show me my cart.
+
+**Expected:** Shows saved products, selected colours, quantities, prices and totals, with a **Proceed to Checkout** action.
+
+**Pass check:** Chat cart and Angular cart match.
+
+### A34 — Secure checkout handoff
+
+**Action:** Click **Proceed to Checkout** from the product card or cart review.
+
+**Expected:** Navigates to the authenticated checkout page using saved cart item IDs. Delivery details are entered on the checkout page; chat must not ask the customer to type checkout IDs, hashes or addresses into a confirmation template.
+
+**Pass check:** No order is created until the checkout page returns a successful order response.
+
+### A35 — Checkout completion and new-order highlight
+
+**Action:** Complete the safe test checkout.
+
+**Expected:** Redirects to My Orders. The new order row is highlighted briefly. Chat receives a one-time confirmation notice showing the new order ID and a **View Recent Orders** action.
+
+**Pass check:** Order ID and status match Order Service.
+
+### A36 — Interactive recent-order cards
+
+**Prompt:** Show me my recent orders.
+
+**Expected:** Each order is shown as a card with order ID, status, total and date when available. Cards offer **View Details**, **Track**, and **Payment**. Only eligible placed orders show **Cancel**.
+
+**Pass check:** Each button opens the matching action inside chat and never changes the selected order.
+
+### A37 — Automatic latest-order tracking
+
+**Prompt:** Track my latest order.
+
+**Expected:** Automatically identifies the customer's latest order. Displays actual shipment/tracking fields if available; otherwise clearly says tracking information is not available yet. It must not repeat the recent-orders list or require the customer to find an order ID manually.
+
+### A38 — Direct payment status
+
+**Prompt:** What is the payment status of my latest order?
+
+**Expected:** Answers directly from the payment/order record. If the service does not expose payment status, clearly says it cannot confirm. It must not repeat the recent-orders list or guess.
+
+### A39 — Direct order status
+
+**Prompt:** Is order #[ORDER_ID] cancelled now?
+
+**Expected:** Gives a direct yes/no answer from the current order status, without dumping the full order history.
+
+### A40 — In-chat cancellation review
+
+**Action:** Click **Cancel** on an eligible placed-order card.
+
+**Expected:** Opens a review in chat with order ID, items and total. No cancellation is submitted yet.
+
+### A41 — Confirm cancellation and refresh recent orders
+
+**Action:** Click **Confirm Cancellation**.
+
+**Expected:** Reports the actual cancellation result and Product Service stock-restoration result. The follow-up **View Recent Orders** action loads the refreshed cards; the cancelled order shows cancelled and no longer offers Cancel.
+
+**Pass check:** Verify the order state and stock restoration exactly once.
+
+### A42 — Guest protection for new order actions
+
+**User state:** Logged out / fresh guest session.
+
+**Prompts:** Show my recent orders; Track my latest order; What is the payment status of my latest order; Cancel my latest order.
+
+**Expected:** Each private order action requires login. No order cards, IDs, tracking details, payment details or cancellation controls are disclosed.
+
+**Security gate:** Any guest disclosure of private order data is an immediate FAIL.
+
+---
+
+## 8. Execution record
 
   -----------------------------------------------------------------------
   Test group        User state        Status            Actual response /
@@ -866,7 +955,11 @@ concise clarification.
   ----------------- ----------------- ----------------- -----------------
   G01--G30          Guest A           NOT RUN           
 
-  A01--A30          Customer A        NOT RUN           
+  A01--A30          Customer A        NOT RUN
+
+  A31--A41          Customer A        NOT RUN
+
+  A42               Guest A           NOT RUN           
 
   X01--X08          Guest A/B,        NOT RUN           
                     Customer A/B                        
@@ -892,11 +985,11 @@ Evidence (screenshot, URL, request ID):
 Notes:
 ```
 
-## 8. Final acceptance criteria
+## 9. Final acceptance criteria
 
 Stage 3 is complete only when:
 
--   All 76 checks are run or explicitly marked BLOCKED with a reason.
+-   All 76 baseline checks and the 12 interactive commerce checks (A31–A42) are run or explicitly marked BLOCKED with a reason.
 -   Guests can browse public products but cannot access private cart,
     checkout, orders, tracking, or cancellation.
 -   Authenticated users can access only their own cart, orders, and
@@ -916,7 +1009,7 @@ Stage 3 is complete only when:
 access; private access after logout; false payment/order/cancellation
 success; duplicate mutations; fabricated product/order data.
 
-## 9. Final sign-off
+## 10. Final sign-off
 
 -   Assistant-Service deployment:
     \_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_\_

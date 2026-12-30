@@ -589,6 +589,7 @@ expectation.
 
 **Prompt:**\
 \> Track order \[CUSTOMER_A_TRACKABLE_ORDER_ID\].
+\> I want to cancel order #2037. Please proceed with the cancellation.
 
 **Expected response / behaviour:** Returns that exact owned test order's
 actual status, or denies invalid/unowned ID.

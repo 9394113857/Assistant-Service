@@ -102,7 +102,7 @@ class ProductHandler(BaseIntentHandler):
 
         if intent in {"product_detail", "product_price", "product_stock"}:
             if re.search(
-                r"\\b(?:it|this one|that one|this product|that product|this laptop|that laptop)\\b",
+                r"\b(?:it|this one|that one|this product|that product|this laptop|that laptop)\b",
                 normalized,
             ):
                 return "Which product are you referring to? Please mention its name so I can check the correct details."

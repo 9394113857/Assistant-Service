@@ -1,7 +1,7 @@
 # Stage 3 --- Final Chatbot End-to-End Test Plan
 
 **Suggested filename:** `STAGE_3_FINAL_CHATBOT_E2E_TEST_PLAN.md`\
-**Test window:** Tomorrow morning\
+**Test window:** After PRs #115 and #75 are merged and deployed to the test environment\
 **Scope:** Guest and authenticated journeys across Angular-Ecommerce and
 Assistant-Service\
 **Coverage:** 76 baseline checks (30 guest + 30 authenticated + 8 cross-identity

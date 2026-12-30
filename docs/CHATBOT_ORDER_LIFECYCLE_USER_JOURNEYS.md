@@ -30,7 +30,7 @@ After the user logs in through the storefront, continue the conversation.
 
 | Step | User message | Expected chatbot response / behavior | Verification |
 |---|---|---|---|
-| 2.1 | `Add Gaming Laptop Pro to my cart` | **Observed:** `Added 1 × Gaming Laptop Pro (Silver) to your cart. Stock will be checked and deducted only during checkout.` | Angular cart shows Gaming Laptop Pro, Silver, variant ID 1, quantity 1, item price ₹75,000. Stock is not deducted at add-to-cart time. |
+| 2.1 | `Add Gaming Laptop Pro to my cart`, then select Silver, quantity 1, and click **Confirm Add to Cart** on the product card. | Shows a catalogue-backed product card with variant and quantity controls. No cart mutation occurs before confirmation; after confirmation the assistant reports the actual add result. | Angular cart shows Gaming Laptop Pro, Silver, variant ID 1, quantity 1, item price ₹75,000. Stock is not deducted at add-to-cart time. |
 | 2.2 | `Show my cart` | Shows the cart item, variant, quantity, unit price, and subtotal. **Observed:** Gaming Laptop Pro (Silver) × 1 at ₹75,000. | Chatbot cart contents match the Angular cart. |
 | 2.3 | `Show me products` | Lists products and current stock. | Before checkout, capture the selected variant's stock as the baseline for later comparison. |
 

@@ -50,7 +50,7 @@ class OrderHandler(BaseIntentHandler):
             ) and (detail_match or re.search(r"\b(latest|last|recent|my order)\b", text)):
                 return self._order_status(
                     base, headers, detail_match.group(1) if detail_match else None,
-                    cancellation_check=bool(re.search(r"\\b(cancelled|canceled)\\b", text)),
+                    cancellation_check=("cancelled" in text or "canceled" in text),
                 )
             if re.search(r"\b(track|tracking|shipment|parcel|package|delivery)\b", text):
                 return self._tracking_status(base, headers, detail_match.group(1) if detail_match else None)

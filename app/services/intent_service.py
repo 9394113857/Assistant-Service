@@ -77,6 +77,21 @@ def _detect_rule_intent(message: str):
         msg,
     ):
         return "cancel_order", 0.97, "rule_v5"
+    # Payment and direct order-status questions must not fall through to order listing.
+    if re.search(
+        r"\b(payment|paid|refund)\b.*\b(status|state|successful|complete|completed|received)\b|"
+        r"\b(?:status|state)\s+of\s+(?:my\s+)?payment\b",
+        msg,
+    ):
+        return "payment_status", 0.98, "rule_v7"
+
+    if re.search(
+        r"\b(?:is|was|has)\s+(?:my\s+)?order\s*#?\d+\b.*\b(cancelled|canceled|placed|processing|shipped|delivered)\b|"
+        r"\b(?:status|state)\s+of\s+(?:order\s*#?\d+|my\s+(?:latest|recent|last)\s+order)\b",
+        msg,
+    ):
+        return "order_status", 0.98, "rule_v7"
+
     # Delivery and parcel questions must be classified before the broad factual-question rule.
     track_order_pattern = (
         r"\b(track|tracking)\b|"

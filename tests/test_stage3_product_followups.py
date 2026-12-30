@@ -48,6 +48,14 @@ class Stage3ProductFollowupTests(unittest.TestCase):
                 self.assertEqual(intent, expected)
                 self.assertGreaterEqual(confidence, 0.95)
 
+    def test_purchase_history_recommendation_is_separate_from_public_recommendation(self):
+        private_intent, _, _ = _detect_rule_intent(
+            "Recommend a laptop based on my previous orders."
+        )
+        public_intent, _, _ = _detect_rule_intent("Recommend products for me")
+        self.assertEqual(private_intent, "recommendation")
+        self.assertEqual(public_intent, "recommend_product")
+
     def test_ram_definition_is_general_knowledge_not_product_search(self):
         intent, _, _ = _detect_rule_intent("What does RAM do in a laptop?")
         self.assertEqual(intent, "general_knowledge")

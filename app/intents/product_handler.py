@@ -101,6 +101,11 @@ class ProductHandler(BaseIntentHandler):
             )
 
         if intent in {"product_detail", "product_price", "product_stock"}:
+            if re.search(
+                r"\\b(?:it|this one|that one|this product|that product|this laptop|that laptop)\\b",
+                normalized,
+            ):
+                return "Which product are you referring to? Please mention its name so I can check the correct details."
             # The detail endpoint includes catalogue description, variants and
             # per-variant stock, so it is the source for colour and availability
             # questions as well as ordinary specification/price questions.

@@ -591,7 +591,7 @@ expectation.
 \> Track order \[CUSTOMER_A_TRACKABLE_ORDER_ID\].
 \> I want to cancel order #2037. Please proceed with the cancellation.
 
-**Expected response / behaviour:** Returns that exact owned test order's
+**Expected response/behaviour:** Returns the exact owned test order's
 actual status, or denies invalid/unowned ID.
 
 **Pass check:** The actual response and relevant UI state match the
@@ -611,7 +611,8 @@ expectation.
 ### A20
 
 **Prompt:**\
-\> Cancel order \[CUSTOMER_A_CANCELLABLE_ORDER_ID\].
+<!-- \> Cancel order \[CUSTOMER_A_CANCELLABLE_ORDER_ID\]. -->
+\> I want to cancel order #2037. Please proceed with the cancellation.
 
 **Expected response / behaviour:** Checks eligibility; uses test order;
 confirms only after backend success.

@@ -13,8 +13,8 @@ class ProductHandler(BaseIntentHandler):
         normalized = (message or "").lower()
 
         if intent == "product_compare":
-            if re.search(r"\\bbetter\\b", normalized) and not re.search(
-                r"\\b(and|versus|vs\\.?|compared with|against)\\b",
+            if re.search(r"\bbetter\b", normalized) and not re.search(
+                r"\b(and|versus|vs\.?|compared with|against)\b",
                 normalized,
             ):
                 return (

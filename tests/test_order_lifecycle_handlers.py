@@ -144,7 +144,8 @@ class OrderLifecycleHandlerTests(unittest.TestCase):
         with self._request_context():
             result = CheckoutHandler().handle(7, "Checkout")
 
-        self.assertIn("Checkout reference:", result)
+        self.assertIn("Proceed to Checkout below", result)
+        self.assertNotIn("checkout_id:", result)
         get.assert_called_once_with(
             "https://cart.example.com/api/cart/",
             headers={"Authorization": "Bearer test-access-token"},
@@ -203,6 +204,57 @@ class OrderLifecycleHandlerTests(unittest.TestCase):
         self.assertIn("cart changed after the checkout preview", result)
         self.assertIn("No order was placed", result)
         post.assert_not_called()
+
+    @patch("app.intents.order_handler.ORDER_SERVICE_URL", "https://orders.example.com")
+    @patch("app.intents.order_handler.requests.get")
+    def test_tracking_latest_order_resolves_latest_id_and_reports_unavailable_tracking(self, get):
+        list_response = Mock(status_code=200)
+        list_response.json.return_value = {"orders": [{"order_id": 2037, "status": "placed"}]}
+        detail_response = Mock(status_code=200)
+        detail_response.json.return_value = {"order_id": 2037, "status": "placed"}
+        get.side_effect = [list_response, detail_response]
+        with self._request_context():
+            result = OrderHandler().handle(7, "Track my latest order")
+        self.assertIn("Order #2037", result)
+        self.assertIn("tracking details are not available", result)
+        self.assertEqual(get.call_count, 2)
+
+    @patch("app.intents.order_handler.ORDER_SERVICE_URL", "https://orders.example.com")
+    @patch("app.intents.order_handler.requests.get")
+    def test_payment_status_is_direct_and_does_not_list_orders(self, get):
+        response = Mock(status_code=200)
+        response.json.return_value = {"order_id": 2037, "status": "placed", "payment_status": "paid"}
+        get.return_value = response
+        with self._request_context():
+            result = OrderHandler().handle(7, "What is the payment status of order #2037?")
+        self.assertEqual(result, "Payment status for Order #2037: paid.")
+        self.assertEqual(get.call_args.args[0], "https://orders.example.com/api/orders/2037")
+
+    @patch("app.intents.order_handler.ORDER_SERVICE_URL", "https://orders.example.com")
+    @patch("app.intents.order_handler.requests.get")
+    def test_order_status_question_answers_directly_without_listing_orders(self, get):
+        response = Mock(status_code=200)
+        response.json.return_value = {"order_id": 2037, "status": "cancelled"}
+        get.return_value = response
+        with self._request_context():
+            result = OrderHandler().handle(7, "Is order #2037 cancelled now?")
+        self.assertEqual(result, "Yes! Order #2037 is cancelled.")
+        self.assertEqual(get.call_args.args[0], "https://orders.example.com/api/orders/2037")
+
+    @patch("app.intents.order_handler.ORDER_SERVICE_URL", "https://orders.example.com")
+    @patch("app.intents.order_handler.requests.get")
+    def test_recent_orders_are_marked_for_interactive_chat_cards(self, get):
+        response = Mock(status_code=200)
+        response.json.return_value = {"orders": [
+            {"order_id": 2037, "status": "placed", "total_price": 21000},
+            {"order_id": 2036, "status": "cancelled", "total_price": 150000},
+        ]}
+        get.return_value = response
+        with self._request_context():
+            result = OrderHandler().handle(7, "Show me my recent orders")
+        self.assertIn("[ORDER_CARDS]", result)
+        self.assertIn("Order #2037 | Status: placed", result)
+        self.assertIn("[/ORDER_CARDS]", result)
 
 
 if __name__ == "__main__":

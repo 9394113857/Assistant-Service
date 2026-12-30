@@ -41,6 +41,7 @@ class Stage3ProductFollowupTests(unittest.TestCase):
             "Find a laptop for office work under ₹55,000.": "product_advice",
             "If Gaming Laptop Pro is unavailable, suggest another option.": "product_alternatives",
             "Compare the gaming laptop and regular laptop you found.": "product_compare",
+            "Show me the UltraBook Z99, the 2026 edition.": "product_detail",
         }
         for message, expected in cases.items():
             with self.subTest(message=message):

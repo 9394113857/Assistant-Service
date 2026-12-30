@@ -40,6 +40,33 @@ class OrderHandler(BaseIntentHandler):
             if re.search(cancellation_request, text):
                 return self._cancel(base, headers, message)
             detail_match = re.search(r"\border\s*#?\s*(\d+)\b", text)
+            if re.search(r"\b(payment|paid|refund)\b", text) and re.search(
+                r"\b(status|state|paid|payment|refund)\b", text
+            ):
+                return self._payment_status(base, headers, detail_match.group(1) if detail_match else None)
+            has_order_context = bool(
+                detail_match or re.search(r"\b(order|latest|last|recent)\b", text)
+            )
+            tracking_request = bool(re.search(
+                r"\b(track|tracking|shipment|parcel|package|delivery)\b", text
+            ))
+            # Delivery/shipment questions need shipment fields, not just the order lifecycle state.
+            if tracking_request:
+                return self._tracking_status(
+                    base, headers, detail_match.group(1) if detail_match else None
+                )
+            has_explicit_status = bool(re.search(
+                r"\b(cancelled|canceled|placed|processing|shipped|delivered|order status|status of order)\b",
+                text,
+            )) and has_order_context
+            has_generic_order_status = bool(
+                re.search(r"\b(status|state)\b", text) and has_order_context
+            )
+            if has_explicit_status or has_generic_order_status:
+                return self._order_status(
+                    base, headers, detail_match.group(1) if detail_match else None,
+                    cancellation_check=("cancelled" in text or "canceled" in text),
+                )
             if re.search(r"\b(details?|items?)\b", text):
                 if detail_match:
                     return self._details(base, headers, detail_match.group(1))
@@ -65,13 +92,85 @@ class OrderHandler(BaseIntentHandler):
             return "Order service returned an unexpected response."
         if not orders:
             return "You have no orders."
-        lines = ["Your recent orders:"]
+        lines = ["Your recent orders:", "[ORDER_CARDS]"]
         for item in orders[:10]:
-            if isinstance(item, dict):
-                lines.append(
-                    f"- Order #{item.get('order_id')} | Status: {item.get('status')} "
-                    f"| Total: ₹{float(item.get('total_price') or 0):,.2f}"
-                )
+            if not isinstance(item, dict) or item.get("order_id") is None:
+                continue
+            total = float(item.get("total_price") or 0)
+            status = str(item.get("status") or "unknown")
+            created = item.get("created_at") or item.get("order_date")
+            line = f"Order #{item.get('order_id')} | Status: {status} | Total: ₹{total:,.2f}"
+            if created:
+                line += f" | Date: {created}"
+            lines.append(line)
+        lines.append("[/ORDER_CARDS]")
+        return "\n".join(lines)
+
+    def _fetch_selected_order(self, base, headers, order_id=None):
+        """Resolve an explicit ID or latest order, then fetch authoritative details."""
+        if order_id is None:
+            response = requests.get(base, headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT)
+            if response.status_code == 401:
+                return None, "Your session has expired. Please log in again."
+            if response.status_code != 200:
+                return None, "Could not retrieve your recent orders. Please try again."
+            payload = response.json()
+            orders = payload.get("orders") if isinstance(payload, dict) else None
+            if not isinstance(orders, list) or not orders:
+                return None, "You have no orders to check."
+            order_id = orders[0].get("order_id") if isinstance(orders[0], dict) else None
+            if order_id is None:
+                return None, "Order service returned an invalid order record."
+        response = requests.get(f"{base}{order_id}", headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT)
+        if response.status_code in {401, 403, 404}:
+            return None, "That order could not be found for your account."
+        if response.status_code != 200:
+            return None, "Could not retrieve that order. Please try again."
+        order = response.json()
+        if not isinstance(order, dict) or str(order.get("order_id")) != str(order_id):
+            return None, "Order service returned an invalid order record."
+        return order, None
+
+    def _order_status(self, base, headers, order_id=None, cancellation_check=False):
+        order, error = self._fetch_selected_order(base, headers, order_id)
+        if error:
+            return error
+        status = str(order.get("status") or "unknown").replace("_", " ").lower()
+        if cancellation_check:
+            if status in {"cancelled", "canceled"}:
+                return f"Yes! Order #{order.get('order_id')} is cancelled."
+            return f"No. Order #{order.get('order_id')} is currently {status}; it has not been cancelled."
+        return f"Order #{order.get('order_id')} is currently {status}."
+
+    def _payment_status(self, base, headers, order_id=None):
+        order, error = self._fetch_selected_order(base, headers, order_id)
+        if error:
+            return error
+        payment = order.get("payment")
+        status = order.get("payment_status") or order.get("payment_state") or (
+            payment.get("status") if isinstance(payment, dict) else None
+        )
+        if status:
+            return f"Payment status for Order #{order.get('order_id')}: {str(status).replace('_', ' ')}."
+        return f"I found Order #{order.get('order_id')}, but the Order Service did not provide a payment status. I won't guess whether the payment succeeded."
+
+    def _tracking_status(self, base, headers, order_id=None):
+        order, error = self._fetch_selected_order(base, headers, order_id)
+        if error:
+            return error
+        tracking = order.get("tracking")
+        tracking = tracking if isinstance(tracking, dict) else {}
+        status = order.get("shipment_status") or order.get("tracking_status") or order.get("delivery_status") or tracking.get("status")
+        tracking_id = order.get("tracking_number") or order.get("tracking_id") or order.get("awb_number") or tracking.get("tracking_number") or tracking.get("tracking_id")
+        courier = order.get("courier_name") or order.get("courier") or order.get("shipping_provider") or tracking.get("courier")
+        delivery = order.get("expected_delivery_date") or order.get("estimated_delivery") or order.get("delivery_date") or tracking.get("expected_delivery_date")
+        lines = [f"Order #{order.get('order_id')} | Order status: {order.get('status', 'unknown')}."]
+        if status: lines.append(f"Shipment status: {status}.")
+        if tracking_id: lines.append(f"Tracking number: {tracking_id}.")
+        if courier: lines.append(f"Courier: {courier}.")
+        if delivery: lines.append(f"Expected delivery: {delivery}.")
+        if not any((status, tracking_id, courier, delivery)):
+            lines.append("Shipment tracking details are not available from the Order Service yet. The order is identified correctly; please check again after it is dispatched.")
         return "\n".join(lines)
 
     def _latest_details(self, base, headers):

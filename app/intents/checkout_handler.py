@@ -80,17 +80,11 @@ class CheckoutHandler(BaseIntentHandler):
                 lines.append(f"- {name}{variant} × {quantity}: ₹{subtotal:,.2f}")
 
             lines.append(f"Total: ₹{total:,.2f}")
-            if not re.search(r"\b(confirm|place)\s+(?:my\s+)?(?:checkout|order)\b|\bconfirm checkout\b", (message or "").lower()):
-                checkout_request_id = str(uuid.uuid4())
-                cart_hash = _cart_fingerprint(items)
-                lines.append(f"Checkout reference: {checkout_request_id}")
-                lines.append(f"Cart verification: {cart_hash}")
+            if not is_confirmation:
                 lines.append(
-                    "To place this order, reply exactly in this format: "
-                    f"CONFIRM CHECKOUT checkout_id: {checkout_request_id} cart_hash: {cart_hash} "
-                    "contact: 9876543210 address: Your full delivery address. "
-                    "Keep the same checkout_id if you need to retry this confirmation. "
-                    "No order will be created until you explicitly confirm."
+                    "Your cart is ready. Review the items above, then choose "
+                    "Proceed to Checkout below to enter delivery details securely. "
+                    "No order has been placed yet."
                 )
                 return "\n".join(lines)
 
@@ -112,10 +106,8 @@ class CheckoutHandler(BaseIntentHandler):
                 or not address
             ):
                 return (
-                    "I still need the checkout reference and valid delivery details. "
-                    "Please use the exact checkout_id from your checkout summary: "
-                    "CONFIRM CHECKOUT checkout_id: YOUR_CHECKOUT_ID cart_hash: YOUR_CART_HASH "
-                    "contact: 9876543210 address: Your full delivery address."
+                    "Please use the Proceed to Checkout button below to enter your delivery details securely. "
+                    "No order has been placed yet."
                 )
 
             # A non-empty cart must still match the exact preview the customer confirmed.

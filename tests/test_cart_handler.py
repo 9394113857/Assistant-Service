@@ -52,19 +52,9 @@ class CartHandlerTests(unittest.TestCase):
                 message="Add 2 units of Item-21 in black to my cart",
             )
 
-        self.assertIn("Added 2", result)
-        self.assertEqual(mock_post.call_args.kwargs["headers"]["Authorization"], "Bearer test-access-token")
-        self.assertEqual(
-            mock_post.call_args.kwargs["json"],
-            {
-                "product_id": 21,
-                "variant_id": 211,
-                "name": "Item-21",
-                "color": "Black",
-                "price": 21000,
-                "quantity": 2,
-            },
-        )
+        self.assertIn("Choose a colour and quantity", result)
+        self.assertIn("- Item-21 | Price: ₹21,000", result)
+        mock_post.assert_not_called()
 
     @patch("app.intents.cart_handler.requests.get")
     @patch("app.intents.cart_handler.CART_SERVICE_URL", "https://cart.example.com")
@@ -81,8 +71,9 @@ class CartHandlerTests(unittest.TestCase):
         ):
             result = CartHandler().handle(7, "Add Item-21 to my cart")
 
-        self.assertIn("Which color", result)
+        self.assertIn("Choose a colour and quantity", result)
         self.assertIn("Black, White", result)
+        self.assertIn("- Item-21 | Price:", result)
 
     @patch("app.intents.cart_handler.requests.get")
     @patch("app.intents.cart_handler.CART_SERVICE_URL", "https://cart.example.com")

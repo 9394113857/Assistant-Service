@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 LOGIN_REQUIRED_INTENTS = {
     "add_to_cart", "view_cart", "calculate_cart_discount", "update_cart_quantity", "remove_from_cart", "checkout", "checkout_confirm",
     "order", "show_orders", "track_order", "show_order_details",
-    "cancel_order", "recommendation",
+    "order_status", "payment_status", "cancel_order", "recommendation",
 }
 
 
@@ -46,6 +46,8 @@ def guest_login_message(intent):
         "checkout_confirm": "Please log in before confirming checkout.",
         "cancel_order": "Please log in to cancel your order.",
         "show_order_details": "Please log in to view your order details.",
+        "order_status": "Please log in to check your order status.",
+        "payment_status": "Please log in to check your payment status.",
     }
     if intent in prompts:
         return prompts[intent]

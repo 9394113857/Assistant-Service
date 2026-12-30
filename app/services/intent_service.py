@@ -54,6 +54,18 @@ def _detect_rule_intent(message: str):
     if re.search(r"\bwhat does (?:ram|memory|ssd|storage|cpu|processor|gpu|graphics) do\b", msg):
         return "general_knowledge", 0.97, "rule_v6"
 
+    # A greeting prefix must not swallow a message that also contains a
+    # concrete catalogue request (for example, "Hi, I'm looking for a laptop").
+    catalogue_action = re.search(
+        r"\b(show|find|search|browse|list|display|looking for|want|need|do you have|recommend|suggest)\b",
+        msg,
+    )
+    catalogue_subject = re.search(
+        r"\b(products?|catalogue|catalog|laptops?|computers?|phones?|mobiles?|smartphones?|headphones?|earbuds?|tablets?|cameras?|tvs?|monitors?|printers?|gaming consoles?|item[- ]?\d+)\b",
+        msg,
+    )
+    has_catalogue_request = bool(catalogue_action and catalogue_subject)
+
     greeting_patterns = (
         r"^(hi+|hello+|hey+|hii+|heyy+)\b",
         r"^(good morning|good afternoon|good evening|good night)\b",
@@ -61,7 +73,7 @@ def _detect_rule_intent(message: str):
         r"\b(thank you|thanks|thx)\b",
         r"^fine[!. ]*$",
     )
-    if any(re.search(pattern, msg) for pattern in greeting_patterns):
+    if not has_catalogue_request and any(re.search(pattern, msg) for pattern in greeting_patterns):
         return "greeting", 0.96, "rule_v4"
 
     # Explicit order lifecycle actions take precedence over generic order lookup.
@@ -144,9 +156,30 @@ def _detect_rule_intent(message: str):
         r"\b(?:i\s+)?(?:want|would like|wish)\s+to\s+(?:buy|purchase)\s+"
         r"(?:(?:this|that|the|a|an)\s+)?(?:product|item|one)\b"
     )
-    if re.search(r"\b(add|put|move|include)\b.*\b(cart|basket)\b", msg) or re.search(buy_product_pattern, msg):
+    # Mentioning an Add to Cart button while browsing is a request for
+    # catalogue cards, not consent to mutate the cart. Keep explicit item-level
+    # add commands (for example, "Add Item-21 to my cart") on the cart path.
+    catalogue_card_request = bool(
+        re.search(r"\b(show|find|search|browse|list|display)\b", msg)
+        and re.search(
+            r"\b(all\s+)?(products|laptops|computers|phones|mobiles|smartphones|headphones|earbuds|tablets|cameras|tvs|monitors|printers)\b",
+            msg,
+        )
+        and re.search(
+            r"\badd[- ]to[- ]cart\s+(buttons?|controls?|options?|actions?)\b|"
+            r"\b(buttons?|controls?|options?|actions?)\b.*\badd[- ]to[- ]cart\b",
+            msg,
+        )
+    )
+    if (
+        not catalogue_card_request
+        and (
+            re.search(r"\b(add|put|move|include)\b.*\b(cart|basket)\b", msg)
+            or re.search(buy_product_pattern, msg)
+        )
+    ):
         return "add_to_cart", 0.96, "rule_v5"
-    if re.search(r"\b(cart|basket)\b", msg):
+    if re.search(r"\b(cart|basket)\b", msg) and not catalogue_card_request:
         return "view_cart", 0.94, "rule_v4"
 
     if re.search(r"\b(in stock|available in stock|stock availability|how many .*available)\b", msg):

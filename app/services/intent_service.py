@@ -185,11 +185,18 @@ def _detect_rule_intent(message: str):
         if re.search(pattern, msg):
             return intent, 0.94, "rule_v4"
 
-    # Recommendation requests based on purchase history must remain recommendations,
-    # not be swallowed by the broader purchase-history lookup below.
+    # Purchase-history recommendations are private account operations. Keep
+    # them separate from public catalogue recommendations for guests.
+    if re.search(
+        r"\b(recommend|suggest)\\b.*\\b(?:based on my (?:previous |past )?(?:orders|history|purchases)|"
+        r"from my (?:previous |past )?(?:orders|purchases))\\b",
+        msg,
+    ):
+        return "recommendation", 0.98, "rule_v6"
+
     if re.search(
         r"\b(personalized|personalised|my recommendations|recommendations for me|"
-        r"based on my (orders|history|purchases)|recommend|recommendation|suggest)\b",
+        r"recommend|recommendation|suggest)\b",
         msg,
     ):
         return "recommend_product", 0.92, "rule_v4"

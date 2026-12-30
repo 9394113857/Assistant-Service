@@ -48,7 +48,10 @@ class OrderHandler(BaseIntentHandler):
                 r"\b(cancelled|canceled|placed|processing|shipped|delivered|order status|status of order)\b",
                 text,
             ) and (detail_match or re.search(r"\b(latest|last|recent|my order)\b", text)):
-                return self._order_status(base, headers, detail_match.group(1) if detail_match else None)
+                return self._order_status(
+                    base, headers, detail_match.group(1) if detail_match else None,
+                    cancellation_check=bool(re.search(r"\\b(cancelled|canceled)\\b", text)),
+                )
             if re.search(r"\b(track|tracking|shipment|parcel|package|delivery)\b", text):
                 return self._tracking_status(base, headers, detail_match.group(1) if detail_match else None)
             if re.search(r"\b(details?|items?)\b", text):
@@ -115,14 +118,16 @@ class OrderHandler(BaseIntentHandler):
             return None, "Order service returned an invalid order record."
         return order, None
 
-    def _order_status(self, base, headers, order_id=None):
+    def _order_status(self, base, headers, order_id=None, cancellation_check=False):
         order, error = self._fetch_selected_order(base, headers, order_id)
         if error:
             return error
         status = str(order.get("status") or "unknown").replace("_", " ").lower()
-        if status in {"cancelled", "canceled"}:
-            return f"Yes! Order #{order.get('order_id')} is cancelled."
-        return f"No. Order #{order.get('order_id')} is currently {status}; it has not been cancelled."
+        if cancellation_check:
+            if status in {"cancelled", "canceled"}:
+                return f"Yes! Order #{order.get('order_id')} is cancelled."
+            return f"No. Order #{order.get('order_id')} is currently {status}; it has not been cancelled."
+        return f"Order #{order.get('order_id')} is currently {status}."
 
     def _payment_status(self, base, headers, order_id=None):
         order, error = self._fetch_selected_order(base, headers, order_id)

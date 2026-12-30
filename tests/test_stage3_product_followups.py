@@ -4,6 +4,7 @@ from unittest.mock import patch
 from app.intents.product_handler import ProductHandler
 from app.services.followup_resolver import resolve_followup
 from app.services.intent_service import _detect_rule_intent
+from app.services.public_information_service import get_general_knowledge
 
 
 class Stage3ProductFollowupTests(unittest.TestCase):
@@ -48,6 +49,11 @@ class Stage3ProductFollowupTests(unittest.TestCase):
                 intent, confidence, _ = _detect_rule_intent(message)
                 self.assertEqual(intent, expected)
                 self.assertGreaterEqual(confidence, 0.95)
+
+    def test_ram_question_returns_a_direct_explanation(self):
+        response = get_general_knowledge("What does RAM do in a laptop?")
+        self.assertIn("short-term working memory", response)
+        self.assertIn("not a replacement for SSD storage", response)
 
     def test_purchase_history_recommendation_is_separate_from_public_recommendation(self):
         private_intent, _, _ = _detect_rule_intent(

@@ -917,7 +917,7 @@ Run these checks after the relevant PRs are merged and deployed to the test envi
 
 ### A39 — Direct order status
 
-**Prompt:** Is order #<order-id> cancelled now?
+**Prompt:** Is order #[ORDER_ID] cancelled now?
 
 **Expected:** Gives a direct yes/no answer from the current order status, without dumping the full order history.
 

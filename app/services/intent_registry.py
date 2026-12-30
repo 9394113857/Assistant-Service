@@ -23,6 +23,8 @@ INTENT_HANDLER_MAP = {
     "order": OrderHandler,
     "show_orders": OrderHandler,
     "track_order": OrderHandler,
+    "order_status": OrderHandler,
+    "payment_status": OrderHandler,
     "show_order_details": OrderHandler,
     "cancel_order": OrderHandler,
     "checkout": CheckoutHandler,

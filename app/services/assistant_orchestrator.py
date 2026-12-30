@@ -194,6 +194,13 @@ def process_user_message(user_id, message, conversation_id=None, guest_owner_id=
                 handler_message = f"Find alternatives to {profile['interest']}"
                 if profile.get("budget"):
                     handler_message += f" within {profile['budget']}"
+                unavailable_match = re.search(
+                    r"\b(?:if|when)\s+(.+?)\s+(?:is|becomes)\s+unavailable\b",
+                    resolved_message,
+                    re.IGNORECASE,
+                )
+                if unavailable_match:
+                    handler_message += f". Exclude product: {unavailable_match.group(1).strip()}"
         if user_id is None and intent == "recommend_product":
             # General catalogue recommendations are public. Purchase-history
             # recommendations remain the separate protected recommendation intent.

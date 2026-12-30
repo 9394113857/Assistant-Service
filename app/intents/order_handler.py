@@ -44,10 +44,15 @@ class OrderHandler(BaseIntentHandler):
                 r"\b(status|state|paid|payment|refund)\b", text
             ):
                 return self._payment_status(base, headers, detail_match.group(1) if detail_match else None)
-            if re.search(
+            has_explicit_status = bool(re.search(
                 r"\b(cancelled|canceled|placed|processing|shipped|delivered|order status|status of order)\b",
                 text,
-            ) and (detail_match or re.search(r"\b(latest|last|recent|my order)\b", text)):
+            ))
+            has_generic_order_status = bool(
+                re.search(r"\b(status|state)\b", text)
+                and (detail_match or re.search(r"\b(order|latest|last|recent)\b", text))
+            )
+            if has_explicit_status or has_generic_order_status:
                 return self._order_status(
                     base, headers, detail_match.group(1) if detail_match else None,
                     cancellation_check=("cancelled" in text or "canceled" in text),

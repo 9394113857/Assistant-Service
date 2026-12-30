@@ -94,10 +94,10 @@ class ProductHandler(BaseIntentHandler):
             )
             for keyword, label in requested_fields:
                 if keyword in normalized and not re.search(
-                    r"(?im)^" + re.escape(label) + r"\\s*:",
+                    r"(?im)^" + re.escape(label) + r"\s*:",
                     details,
                 ) and not details.lower().startswith("i couldn't find"):
-                    details += f"\\n{label} information is not provided in the current product catalogue."
+                    details += f"\n{label} information is not provided in the current product catalogue."
             return details
 
         try:

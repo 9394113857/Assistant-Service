@@ -62,7 +62,7 @@ class OrderHandler(BaseIntentHandler):
                 detail_match or re.search(r"\b(order|latest|last|recent)\b", text)
             )
             tracking_request = bool(re.search(
-                r"\b(track|tracking|shipment|parcel|package|delivery)\b", text
+                r"\b(track|tracking|shipping|shipment|parcel|package|delivery)\b", text
             ))
             # Delivery/shipment questions need shipment fields, not just the order lifecycle state.
             if tracking_request:

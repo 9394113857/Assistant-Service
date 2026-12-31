@@ -298,3 +298,27 @@ class IntentServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_short_order_phrases_open_order_centre(self):
+        for message in ("orders", "order", "my orders", "my order", "recent orders", "recent order"):
+            with self.subTest(message=message):
+                intent, _, _ = detect_intent(message)
+                self.assertEqual(intent, "show_orders")
+
+    def test_order_status_filters_open_order_centre(self):
+        cases = {
+            "show my placed orders": "show_orders",
+            "cancelled orders": "show_orders",
+            "show my shipped orders": "show_orders",
+            "show my delivered orders": "show_orders",
+            "show my processing orders": "show_orders",
+        }
+        for message, expected in cases.items():
+            with self.subTest(message=message):
+                intent, _, _ = detect_intent(message)
+                self.assertEqual(intent, expected)
+
+    def test_short_cancel_and_shipping_phrases_are_recognized(self):
+        self.assertEqual(detect_intent("cancel")[0], "cancel_order")
+        self.assertEqual(detect_intent("shipping")[0], "track_order")

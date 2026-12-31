@@ -307,3 +307,57 @@ class OrderLifecycleHandlerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    @patch("app.intents.order_handler.ORDER_SERVICE_URL", "https://orders.example.com")
+    @patch("app.intents.order_handler.requests.get")
+    def test_order_list_uses_five_record_page_and_status_filter(self, get):
+        response = Mock(status_code=200)
+        response.json.return_value = {
+            "orders": [
+                {"order_id": 2037, "status": "placed", "total_price": 21000,
+                 "created_at": "2026-12-31T10:00:00Z",
+                 "items": [{"product_name": "Item-21", "quantity": 2}]}
+            ],
+            "pagination": {"page": 2, "total_pages": 4},
+        }
+        get.return_value = response
+        with self._request_context():
+            result = OrderHandler().handle(7, "Show my placed orders page 2")
+        self.assertIn("[ORDER_CARDS]", result)
+        self.assertIn("Item-21 × 2", result)
+        self.assertIn("[ORDER_PAGINATION:2:4]", result)
+        self.assertEqual(get.call_args.kwargs["params"], {"page": 2, "size": 5, "status": "placed"})
+
+    @patch("app.intents.order_handler.ORDER_SERVICE_URL", "https://orders.example.com")
+    @patch("app.intents.order_handler.requests.patch")
+    @patch("app.intents.order_handler.requests.get")
+    def test_multi_order_cancellation_requires_review_then_confirmation(self, get, patch_request):
+        first = Mock(status_code=200)
+        first.json.return_value = {"order_id": 2037, "status": "placed", "total_price": 21000}
+        second = Mock(status_code=200)
+        second.json.return_value = {"order_id": 2038, "status": "placed", "total_price": 55000}
+        get.side_effect = [first, second]
+        with self._request_context():
+            result = OrderHandler().handle(7, "Review cancellation for orders #2037, #2038")
+        self.assertIn("[CANCEL_ORDER_CONFIRM:2037,2038]", result)
+        patch_request.assert_not_called()
+
+    @patch("app.intents.order_handler.ORDER_SERVICE_URL", "https://orders.example.com")
+    @patch("app.intents.order_handler.requests.patch")
+    @patch("app.intents.order_handler.requests.get")
+    def test_multi_order_cancellation_confirms_all_before_mutating(self, get, patch_request):
+        first = Mock(status_code=200)
+        first.json.return_value = {"order_id": 2037, "status": "placed"}
+        second = Mock(status_code=200)
+        second.json.return_value = {"order_id": 2038, "status": "placed"}
+        get.side_effect = [first, second]
+        cancelled = Mock(status_code=200)
+        cancelled.json.return_value = {"stock_restored": True}
+        patch_request.return_value = cancelled
+        with self._request_context():
+            result = OrderHandler().handle(7, "CONFIRM CANCEL ORDERS #2037,#2038")
+        self.assertIn("Order #2037: cancelled", result)
+        self.assertIn("Order #2038: cancelled", result)
+        self.assertEqual(patch_request.call_count, 2)
+

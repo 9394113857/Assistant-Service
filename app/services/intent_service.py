@@ -76,6 +76,11 @@ def _detect_rule_intent(message: str):
     if not has_catalogue_request and any(re.search(pattern, msg) for pattern in greeting_patterns):
         return "greeting", 0.96, "rule_v4"
 
+    # Short customer phrases such as "orders", "my order", and "recent orders"
+    # should open the order centre without technical wording.
+    if re.fullmatch(r"(?:my\\s+)?(?:orders?|recent\\s+orders?)", msg):
+        return "show_orders", 0.98, "rule_v8"
+
     # Explicit order lifecycle actions take precedence over generic order lookup.
     if re.search(r"\b(confirm|place)\s+(?:my\s+)?(?:checkout|order)\b|\bconfirm checkout\b", msg):
         return "checkout_confirm", 0.98, "rule_v5"

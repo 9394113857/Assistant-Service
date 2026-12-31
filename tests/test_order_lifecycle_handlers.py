@@ -305,8 +305,6 @@ class OrderLifecycleHandlerTests(unittest.TestCase):
         self.assertEqual(get.call_args.args[0], "https://orders.example.com/api/orders/2037")
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
     @patch("app.intents.order_handler.ORDER_SERVICE_URL", "https://orders.example.com")
@@ -361,3 +359,6 @@ if __name__ == "__main__":
         self.assertIn("Order #2038: cancelled", result)
         self.assertEqual(patch_request.call_count, 2)
 
+
+if __name__ == "__main__":
+    unittest.main()

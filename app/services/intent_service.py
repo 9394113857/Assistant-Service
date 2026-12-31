@@ -78,11 +78,11 @@ def _detect_rule_intent(message: str):
 
     # Short customer phrases such as "orders", "my order", and "recent orders"
     # should open the order centre without technical wording.
-    if re.fullmatch(r"(?:my\\s+)?(?:orders?|recent\\s+orders?)", msg):
+    if re.fullmatch(r"(?:my\s+)?(?:orders?|recent\s+orders?)", msg):
         return "show_orders", 0.98, "rule_v8"
 
     # Explicit order lifecycle actions take precedence over generic order lookup.
-    if re.fullmatch(r"(?:please\\s+)?cancel(?:\\s+(?:an?|my|the|this|that)\\s+)?(?:order)?", msg):
+    if re.fullmatch(r"(?:please\s+)?cancel(?:\s+(?:an?|my|the|this|that)\s+)?(?:order)?, msg):
         return "cancel_order", 0.98, "rule_v8"
 
     if re.search(r"\b(confirm|place)\s+(?:my\s+)?(?:checkout|order)\b|\bconfirm checkout\b", msg):
@@ -121,7 +121,7 @@ def _detect_rule_intent(message: str):
 
     # Delivery and parcel questions must be classified before the broad factual-question rule.
     track_order_pattern = (
-        r"\b(track|tracking)\b|"
+        r"\b(track|tracking|shipping)\b|"
         r"\b(?:delivery|shipment)\s+(?:status|update|details)\b|"
         r"\bstatus\s+of\s+(?:my|the)\s+(?:(?:latest|recent|last)\s+)?order\b|"
         r"\bwhere(?:\x27s| is)\s+(?:(?:my|the)\s+)?(?:(?:latest|recent|last)\s+)?(?:package|parcel|shipment|order)\b"

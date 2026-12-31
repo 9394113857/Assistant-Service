@@ -327,7 +327,7 @@ if __name__ == "__main__":
         self.assertIn("[ORDER_CARDS]", result)
         self.assertIn("Item-21 × 2", result)
         self.assertIn("[ORDER_PAGINATION:2:4]", result)
-        self.assertEqual(get.call_args.kwargs["params"], {"page": 2, "size": 5, "status": "placed"})
+        self.assertEqual(get.call_args_list[0].kwargs["params"], {"page": 2, "size": 5, "status": "placed"})
 
     @patch("app.intents.order_handler.ORDER_SERVICE_URL", "https://orders.example.com")
     @patch("app.intents.order_handler.requests.patch")

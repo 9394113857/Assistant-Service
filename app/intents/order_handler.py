@@ -334,7 +334,7 @@ class OrderHandler(BaseIntentHandler):
                 for item in selected.get("items") or []:
                     if isinstance(item, dict):
                         lines.append(f"- {item.get('product_name') or item.get('name') or 'Item'} × {item.get('quantity') or 1}")
-            lines.append("No cancellation has been submitted yet.")
+            lines.append("Are these the orders you want to cancel? No cancellation has been submitted yet.")
             return "\n".join(lines)
 
         confirmation = re.search(

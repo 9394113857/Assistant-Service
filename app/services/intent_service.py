@@ -94,6 +94,12 @@ def _detect_rule_intent(message: str):
         msg,
     ):
         return "cancel_order", 0.97, "rule_v5"
+    if re.search(
+        r"\b(?:show|view|list|see)\b.*\b(?:placed|cancelled|canceled|processing|shipped|delivered|failed)\s+orders?\b",
+        msg,
+    ) or re.fullmatch(r"(?:my\s+)?(?:placed|cancelled|canceled|processing|shipped|delivered|failed)\s+orders?", msg):
+        return "show_orders", 0.98, "rule_v8"
+
     # Payment and direct order-status questions must not fall through to order listing.
     if re.search(
         r"\b(payment|paid|refund)\b.*\b(status|state|successful|complete|completed|received)\b|"

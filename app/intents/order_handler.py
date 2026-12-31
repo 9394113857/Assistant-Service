@@ -40,6 +40,20 @@ class OrderHandler(BaseIntentHandler):
             if re.search(cancellation_request, text):
                 return self._cancel(base, headers, message)
             detail_match = re.search(r"\border\s*#?\s*(\d+)\b", text)
+        status_filter_match = re.search(
+            r"\b(placed|cancelled|canceled|processing|shipped|delivered|failed)\s+orders?\b",
+            text,
+        )
+        if status_filter_match and not re.search(r"\border\s*#?\s*\d+\b", text):
+            status_filter = status_filter_match.group(1)
+            if status_filter == "canceled":
+                status_filter = "cancelled"
+            page_filter = re.search(r"\bpage\s+(\d+)\b", text)
+            return self._list(
+                base, headers,
+                page=max(1, int(page_filter.group(1))) if page_filter else 1,
+                status=status_filter,
+            )
             if re.search(r"\b(payment|paid|refund)\b", text) and re.search(
                 r"\b(status|state|paid|payment|refund)\b", text
             ):

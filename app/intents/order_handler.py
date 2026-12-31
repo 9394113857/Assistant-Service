@@ -129,6 +129,13 @@ class OrderHandler(BaseIntentHandler):
         for item in orders:
             if not isinstance(item, dict) or item.get("order_id") is None:
                 continue
+            detail_response = requests.get(
+                f"{base}{item['order_id']}", headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT
+            )
+            if detail_response.status_code == 200:
+                detail = detail_response.json()
+                if isinstance(detail, dict) and str(detail.get("order_id")) == str(item["order_id"]):
+                    item = {**item, **detail}
             total = float(item.get("total_price") or 0)
             order_status = str(item.get("status") or "unknown")
             created = item.get("created_at") or item.get("order_date")
@@ -376,9 +383,17 @@ class OrderHandler(BaseIntentHandler):
                     "Choose the placed order you want to cancel:",
                     "[CANCEL_ORDER_OPTIONS]",
                 ]
-                for item in eligible[:10]:
+                for item in eligible:
                     order_number = item.get("order_id")
+                    detail_response = requests.get(
+                        f"{base}{order_number}", headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT
+                    )
+                    if detail_response.status_code == 200:
+                        detail = detail_response.json()
+                        if isinstance(detail, dict) and str(detail.get("order_id")) == str(order_number):
+                            item = {**item, **detail}
                     total = float(item.get("total_price") or 0)
+                    created = item.get("created_at") or item.get("order_date")
                     item_names = [
                         f"{order_item.get('product_name') or order_item.get('name') or 'Item'} × {order_item.get('quantity') or 1}"
                         for order_item in (item.get("items") or [])
@@ -386,8 +401,9 @@ class OrderHandler(BaseIntentHandler):
                     ]
                     summary = ", ".join(item_names[:3])
                     suffix = f" | Items: {summary}" if summary else ""
+                    date_suffix = f" | Date: {created}" if created else ""
                     lines.append(
-                        f"Order #{order_number} | Total: ₹{total:,.2f}{suffix}"
+                        f"Order #{order_number} | Total: ₹{total:,.2f}{date_suffix}{suffix}"
                     )
                 lines.append("[/CANCEL_ORDER_OPTIONS]")
                 pagination = payload.get("pagination") if isinstance(payload, dict) else {}

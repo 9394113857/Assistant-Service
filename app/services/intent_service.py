@@ -82,6 +82,9 @@ def _detect_rule_intent(message: str):
         return "show_orders", 0.98, "rule_v8"
 
     # Explicit order lifecycle actions take precedence over generic order lookup.
+    if re.fullmatch(r"(?:please\\s+)?cancel(?:\\s+(?:an?|my|the|this|that)\\s+)?(?:order)?", msg):
+        return "cancel_order", 0.98, "rule_v8"
+
     if re.search(r"\b(confirm|place)\s+(?:my\s+)?(?:checkout|order)\b|\bconfirm checkout\b", msg):
         return "checkout_confirm", 0.98, "rule_v5"
     if re.search(r"\b(checkout|proceed to checkout|go to checkout)\b", msg):

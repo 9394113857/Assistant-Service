@@ -273,7 +273,7 @@ class OrderHandler(BaseIntentHandler):
             )
 
         multi_confirmation = re.search(
-            r"\bconfirm\s+(?:the\s+)?(?:cancel|cancellation)\s+(?:of\s+)?orders?\s*((?:#?\s*\d+\s*,?\s*)+)",
+            r"\bconfirm\s+(?:the\s+)?(?:cancel|cancellation)\s+(?:of\s+)?orders\s*((?:#?\s*\d+\s*,?\s*)+)",
             text,
             re.I,
         )

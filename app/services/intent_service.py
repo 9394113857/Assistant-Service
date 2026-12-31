@@ -66,6 +66,14 @@ def _detect_rule_intent(message: str):
     )
     has_catalogue_request = bool(catalogue_action and catalogue_subject)
 
+    # Login is an explicit UI action, not an unknown/general conversation.
+    login_patterns = (
+        r"^(?:please\s+)?(?:login|log\s*in|sign\s*in|signin|show\s+(?:me\s+)?login|open\s+login)(?:\s+now)?[.!?]*$",
+        r"^(?:i\s+(?:want|need)\s+to\s+(?:login|log\s*in|sign\s*in)|please\s+(?:login|log\s*in|sign\s*in)|can\s+you\s+(?:show|open)\s+(?:the\s+)?login)(?:\s+now)?[.!?]*$",
+    )
+    if any(re.fullmatch(pattern, msg) for pattern in login_patterns):
+        return "login", 0.99, "rule_v10"
+
     greeting_patterns = (
         r"^(hi+|hello+|hey+|hii+|heyy+)\b",
         r"^(good morning|good afternoon|good evening|good night)\b",

@@ -36,6 +36,7 @@ INTENT_HANDLER_MAP = {
     "calculate_cart_discount": CartHandler,
     "update_cart_quantity": CartHandler,
     "remove_from_cart": CartHandler,
+    "login": GreetingHandler,
     "greeting": GreetingHandler,
     "assistant_identity": GreetingHandler,
     "assistant_about": GreetingHandler,

@@ -360,5 +360,44 @@ class OrderLifecycleHandlerTests(unittest.TestCase):
         self.assertEqual(patch_request.call_count, 2)
 
 
+
+    @patch("app.intents.order_handler.ORDER_SERVICE_URL", "https://orders.example.com")
+    @patch("app.intents.order_handler.requests.get")
+    def test_search_orders_forwards_search_and_status_filters(self, get):
+        listing = Mock(status_code=200)
+        listing.json.return_value = {
+            "orders": [{
+                "order_id": 2038, "status": "cancelled", "total_price": 150000,
+                "items": [{"product_name": "Gaming Laptop Pro", "color": "Silver", "quantity": 2}]
+            }],
+            "pagination": {"page": 1, "total_pages": 1},
+        }
+        detail = Mock(status_code=404)
+        get.side_effect = [listing, detail]
+        with self._request_context():
+            result = OrderHandler().handle(7, "Search my cancelled orders for Gaming Laptop Silver")
+        self.assertIn("Gaming Laptop Pro × 2 (Silver)", result)
+        self.assertEqual(get.call_args_list[0].kwargs["params"], {
+            "page": 1, "size": 5, "status": "cancelled", "search": "gaming laptop silver"
+        })
+
+    @patch("app.intents.order_handler.ORDER_SERVICE_URL", "https://orders.example.com")
+    @patch("app.intents.order_handler.requests.get")
+    def test_order_details_prefer_product_name_and_variant_colour(self, get):
+        detail = Mock(status_code=200)
+        detail.json.return_value = {
+            "order_id": 2038, "status": "cancelled", "total_price": 150000,
+            "items": [{
+                "product_id": 1, "variant_id": 1, "product_name": "Gaming Laptop Pro",
+                "color": "Silver", "quantity": 2, "price": 75000
+            }]
+        }
+        get.return_value = detail
+        with self._request_context():
+            result = OrderHandler().handle(7, "View order #2038 details")
+        self.assertIn("Gaming Laptop Pro (Silver)", result)
+        self.assertIn("Quantity 2", result)
+        self.assertNotIn("Product ID 1", result)
+
 if __name__ == "__main__":
     unittest.main()

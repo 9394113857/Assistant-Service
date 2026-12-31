@@ -103,6 +103,12 @@ def _detect_rule_intent(message: str):
     ) or re.fullmatch(r"(?:my\s+)?(?:placed|cancelled|canceled|processing|shipped|delivered|failed)\s+orders?", msg):
         return "show_orders", 0.98, "rule_v8"
 
+    # Search requests and explicit all-orders commands share the order-list handler.
+    if re.search(r"\bsearch\s+(?:my\s+)?(?:(?:placed|cancelled|canceled|processing|shipped|delivered|failed)\s+)?orders?\s+for\s+\S+", msg):
+        return "show_orders", 0.99, "rule_v9"
+    if re.fullmatch(r"(?:show\s+)?(?:all\s+)?(?:my\s+)?orders?", msg):
+        return "show_orders", 0.98, "rule_v9"
+
     # Payment and direct order-status questions must not fall through to order listing.
     if re.search(
         r"\b(payment|paid|refund)\b.*\b(status|state|successful|complete|completed|received)\b|"

@@ -40,6 +40,21 @@ class OrderHandler(BaseIntentHandler):
             if re.search(cancellation_request, text):
                 return self._cancel(base, headers, message)
             detail_match = re.search(r"\border\s*#?\s*(\d+)\b", text)
+            search_match = re.search(
+                r"\bsearch\s+(?:my\s+)?(?:(placed|cancelled|canceled|processing|shipped|delivered|failed)\s+)?orders?\s+for\s+(.+?)(?:\s+page\s+\d+)?$",
+                text,
+            )
+            if search_match:
+                search_status = search_match.group(1)
+                if search_status == "canceled":
+                    search_status = "cancelled"
+                page_match = re.search(r"\bpage\s+(\d+)\b", text)
+                return self._list(
+                    base, headers,
+                    page=max(1, int(page_match.group(1))) if page_match else 1,
+                    status=search_status,
+                    search=search_match.group(2).strip(),
+                )
             status_filter_match = re.search(
                 r"\b(placed|cancelled|canceled|processing|shipped|delivered|failed)\s+orders?\b",
                 text,
@@ -103,10 +118,12 @@ class OrderHandler(BaseIntentHandler):
         except (ValueError, TypeError):
             return "Order service returned invalid data."
 
-    def _list(self, base, headers, page=1, status=None):
+    def _list(self, base, headers, page=1, status=None, search=None):
         params = {"page": max(1, int(page)), "size": 5}
         if status:
             params["status"] = status
+        if search:
+            params["search"] = search
         response = requests.get(
             base, headers=headers, params=params, timeout=PRODUCT_REQUEST_TIMEOUT
         )
@@ -127,14 +144,17 @@ class OrderHandler(BaseIntentHandler):
             return heading + "\nNo orders found in this category.\n[ORDER_PAGINATION:%s:%s]" % (current_page, total_pages)
         lines = [heading, "[ORDER_CARDS]"]
         for item in orders:
-            if not isinstance(item, dict) or item.get("order_id") is None:
+            if not isinstance(item, dict):
+                continue
+            order_id = item.get("order_id") or item.get("id")
+            if order_id is None:
                 continue
             detail_response = requests.get(
-                f"{base}{item['order_id']}", headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT
+                f"{base}{order_id}", headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT
             )
             if detail_response.status_code == 200:
                 detail = detail_response.json()
-                if isinstance(detail, dict) and str(detail.get("order_id")) == str(item["order_id"]):
+                if isinstance(detail, dict) and str(detail.get("order_id") or detail.get("id")) == str(order_id):
                     item = {**item, **detail}
             total = float(item.get("total_price") or 0)
             order_status = str(item.get("status") or "unknown")
@@ -143,15 +163,23 @@ class OrderHandler(BaseIntentHandler):
             for order_item in item.get("items") or []:
                 if not isinstance(order_item, dict):
                     continue
-                name = order_item.get("product_name") or order_item.get("name") or "Item"
+                name = order_item.get("product_name") or order_item.get("name") or (
+                    f"Product ID {order_item.get('product_id')}" if order_item.get("product_id") else "Item"
+                )
                 quantity = order_item.get("quantity") or 1
-                item_summaries.append(f"{name} × {quantity}")
-            line = f"Order #{item.get('order_id')} | Status: {order_status} | Total: ₹{total:,.2f}"
+                color = order_item.get("color") or order_item.get("variant_color")
+                summary = f"{name} × {quantity}"
+                if color:
+                    summary += f" ({color})"
+                item_summaries.append(summary)
+            line = f"Order #{order_id} | Status: {order_status} | Total: ₹{total:,.2f}"
             if created:
                 line += f" | Date: {created}"
             if item_summaries:
                 line += " | Items: " + ", ".join(item_summaries[:3])
             lines.append(line)
+        if len(lines) == 2:
+            return heading + "\nOrder Service returned records without usable order numbers. Please retry or contact support."
         lines.append("[/ORDER_CARDS]")
         lines.append(f"[ORDER_PAGINATION:{current_page}:{total_pages}]")
         return "\n".join(lines)
@@ -177,7 +205,7 @@ class OrderHandler(BaseIntentHandler):
         if response.status_code != 200:
             return None, "Could not retrieve that order. Please try again."
         order = response.json()
-        if not isinstance(order, dict) or str(order.get("order_id")) != str(order_id):
+        if not isinstance(order, dict) or str(order.get("order_id") or order.get("id")) != str(order_id):
             return None, "Order service returned an invalid order record."
         return order, None
 
@@ -232,9 +260,10 @@ class OrderHandler(BaseIntentHandler):
         if not isinstance(orders, list) or not orders:
             return "You have no orders to display."
         latest = orders[0]
-        if not latest.get("order_id"):
+        latest_id = latest.get("order_id") or latest.get("id")
+        if not latest_id:
             return "Order service returned an invalid order record."
-        return self._details(base, headers, str(latest["order_id"]))
+        return self._details(base, headers, str(latest_id))
 
     def _details(self, base, headers, order_id):
         response = requests.get(
@@ -251,9 +280,18 @@ class OrderHandler(BaseIntentHandler):
             "Items:",
         ]
         for item in order.get("items", []):
+            product_name = item.get("product_name") or item.get("name")
+            color = item.get("color") or item.get("variant_color")
+            item_label = product_name or (
+                f"Product ID {item.get('product_id')}" if item.get("product_id") is not None else "Item"
+            )
+            if color:
+                item_label += f" ({color})"
+            if not product_name and item.get("product_id") is not None:
+                item_label += f" · Variant ID {item.get('variant_id')}"
             lines.append(
-                f"- Product ID {item.get('product_id')} | Variant ID {item.get('variant_id')} "
-                f"| Quantity {item.get('quantity')} | Price ₹{float(item.get('price') or 0):,.2f}"
+                f"- {item_label} | Quantity {item.get('quantity')} "
+                f"| Price ₹{float(item.get('price') or 0):,.2f}"
             )
         return "\n".join(lines)
 

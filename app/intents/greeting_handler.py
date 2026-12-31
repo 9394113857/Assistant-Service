@@ -1,23 +1,52 @@
+import os
 from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import requests
+from flask import request
+
 from app.intents.base_handler import BaseIntentHandler
+
+AUTH_SERVICE_URL = os.getenv("AUTH_SERVICE_URL", "https://backend-auth-service-ks6f.onrender.com").rstrip("/")
+
+
+def _india_greeting(now=None):
+    current = now or datetime.now(ZoneInfo("Asia/Kolkata"))
+    hour = current.hour
+    if 5 <= hour < 12:
+        return "Good morning ☀️"
+    if 12 <= hour < 16:
+        return "Good afternoon 🌤"
+    if 16 <= hour < 21:
+        return "Good evening 🌆"
+    return "Good night 🌙"
+
+
+def _customer_name():
+    token = request.headers.get("Authorization")
+    if not token:
+        return None
+    try:
+        response = requests.get(f"{AUTH_SERVICE_URL}/api/v1/auth/profile", headers={"Authorization": token}, timeout=3)
+        if response.status_code != 200:
+            return None
+        profile = response.json()
+        if not isinstance(profile, dict) or str(profile.get("role") or "user").lower() != "user":
+            return None
+        return str(profile.get("display_name") or "").strip() or None
+    except (requests.RequestException, ValueError, TypeError):
+        return None
 
 
 class GreetingHandler(BaseIntentHandler):
     def handle(self, user_id: int, message: str) -> str:
         msg = (message or "").lower().strip()
-        current_hour = datetime.now().hour
-
-        if current_hour < 12:
-            time_greeting = "Good morning ☀️"
-        elif current_hour < 17:
-            time_greeting = "Good afternoon 🌤"
-        elif current_hour < 21:
-            time_greeting = "Good evening 🌙"
-        else:
-            time_greeting = "Hello 🌟"
+        time_greeting = _india_greeting()
+        customer_name = _customer_name() if user_id is not None else None
+        greeting_name = f", {customer_name}" if customer_name else ""
 
         if any(word in msg for word in ("hi", "hello", "hey", "hii", "heyy")):
-            return f"{time_greeting}! 👋 How can I assist you today?"
+            return f"{time_greeting}{greeting_name}! 👋 How can I assist you today?"
 
         if any(phrase in msg for phrase in ("who made you", "who built you", "who created you", "who developed you")):
             return "I was created by Raghunadh Barlapudi. ❤️"
@@ -58,17 +87,17 @@ class GreetingHandler(BaseIntentHandler):
         if any(word in msg for word in ("thank you", "thanks", "thx")):
             return "You're welcome! 😊 Let me know if you need anything else."
         if "good night" in msg:
-            return "Good night! 🌙 Feel free to reach out anytime."
+            return f"{time_greeting}{greeting_name}! Feel free to reach out anytime."
         if "good morning" in msg:
-            return "Good morning! ☀️ What would you like to explore today?"
+            return f"{time_greeting}{greeting_name}! What would you like to explore today?"
         if "good afternoon" in msg:
-            return "Good afternoon! 🌤 How can I help?"
+            return f"{time_greeting}{greeting_name}! How can I help?"
         if "good evening" in msg:
-            return "Good evening! 🌆 Need help with something?"
+            return f"{time_greeting}{greeting_name}! Need help with something?"
         if msg == "fine":
             return "Nice to hear that! 😊 What can I do for you?"
 
         return (
-            f"{time_greeting}! 👋 I can help with products, orders, "
+            f"{time_greeting}{greeting_name}! 👋 I can help with products, orders, "
             "recommendations, and general information. What would you like to do?"
         )

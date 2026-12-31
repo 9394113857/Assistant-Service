@@ -55,6 +55,9 @@ class OrderLifecycleIntentTests(unittest.TestCase):
         self.assertEqual(detect_intent("Is order #2037 cancelled now?")[0], "order_status")
         self.assertEqual(detect_intent("What is order #2037's status?")[0], "order_status")
         self.assertEqual(detect_intent("Track my latest order")[0], "track_order")
+        self.assertEqual(detect_intent("All Orders")[0], "show_orders")
+        self.assertEqual(detect_intent("Search my orders for 2038")[0], "show_orders")
+        self.assertEqual(detect_intent("Search my cancelled orders for Gaming Laptop")[0], "show_orders")
         self.assertEqual(guest_login_message("payment_status"), "Please log in to check your payment status.")
         self.assertEqual(guest_login_message("order_status"), "Please log in to check your order status.")
 

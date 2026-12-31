@@ -24,6 +24,7 @@ from app.services.assistant_orchestrator import process_user_message
 from app.services.ml_intent_scope import SUPPORTED_REVIEW_INTENTS
 from app.intents.cart_handler import _cart_endpoint
 from app.services.tool_router import PRODUCT_REQUEST_TIMEOUT
+from app.intents.greeting_handler import _india_greeting
 
 assistant_bp = Blueprint("assistant", __name__)
 
@@ -74,7 +75,7 @@ def _guest_welcome(session_expired=False):
         "session_expired": session_expired,
         "display_name": None,
         "greeting": (
-            "Hello! 👋 Welcome to our store. I can help you discover products, "
+            f"{_india_greeting()}! 👋 Welcome to our store. I can help you discover products, "
             "explore categories, and find options that fit your budget. "
             "Choose anything below whenever you're ready."
         ),
@@ -135,7 +136,7 @@ def welcome():
             "session_expired": False,
             "display_name": display_name,
             "greeting": (
-                f"Hey {display_name}! 👋 Welcome back. I can help you browse "
+                f"{_india_greeting()}, {display_name}! 👋 Welcome back. I can help you browse "
                 "the product catalogue whenever you're ready."
             ),
             "cart_status": "not_applicable",
@@ -187,7 +188,7 @@ def welcome():
         "session_expired": False,
         "display_name": display_name,
         "greeting": (
-            f"Hey {display_name}! 👋 Welcome back. I'm ready to help you shop."
+            f"{_india_greeting()}, {display_name}! 👋 Welcome back. I'm ready to help you shop."
             f"{cart_line}"
         ),
         "cart_status": cart_status,

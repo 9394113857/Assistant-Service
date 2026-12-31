@@ -40,6 +40,20 @@ class OrderHandler(BaseIntentHandler):
             if re.search(cancellation_request, text):
                 return self._cancel(base, headers, message)
             detail_match = re.search(r"\border\s*#?\s*(\d+)\b", text)
+            status_filter_match = re.search(
+                r"\b(placed|cancelled|canceled|processing|shipped|delivered|failed)\s+orders?\b",
+                text,
+            )
+            if status_filter_match and not re.search(r"\border\s*#?\s*\d+\b", text):
+                status_filter = status_filter_match.group(1)
+                if status_filter == "canceled":
+                    status_filter = "cancelled"
+                page_filter = re.search(r"\bpage\s+(\d+)\b", text)
+                return self._list(
+                    base, headers,
+                    page=max(1, int(page_filter.group(1))) if page_filter else 1,
+                    status=status_filter,
+                )
             if re.search(r"\b(payment|paid|refund)\b", text) and re.search(
                 r"\b(status|state|paid|payment|refund)\b", text
             ):
@@ -48,7 +62,7 @@ class OrderHandler(BaseIntentHandler):
                 detail_match or re.search(r"\b(order|latest|last|recent)\b", text)
             )
             tracking_request = bool(re.search(
-                r"\b(track|tracking|shipment|parcel|package|delivery)\b", text
+                r"\b(track|tracking|shipping|shipment|parcel|package|delivery)\b", text
             ))
             # Delivery/shipment questions need shipment fields, not just the order lifecycle state.
             if tracking_request:
@@ -72,7 +86,16 @@ class OrderHandler(BaseIntentHandler):
                     return self._details(base, headers, detail_match.group(1))
                 if re.search(r"\b(latest|last|recent)\b", text):
                     return self._latest_details(base, headers)
-            return self._list(base, headers)
+            status_match = re.search(
+                r"\b(placed|cancelled|canceled|processing|shipped|delivered|failed)\s+orders?\b",
+                text,
+            )
+            page_match = re.search(r"\bpage\s+(\d+)\b", text)
+            requested_status = status_match.group(1) if status_match else None
+            if requested_status == "canceled":
+                requested_status = "cancelled"
+            requested_page = max(1, int(page_match.group(1))) if page_match else 1
+            return self._list(base, headers, page=requested_page, status=requested_status)
         except requests.Timeout:
             return "Order service took too long to respond. Please try again."
         except requests.RequestException:
@@ -80,8 +103,13 @@ class OrderHandler(BaseIntentHandler):
         except (ValueError, TypeError):
             return "Order service returned invalid data."
 
-    def _list(self, base, headers):
-        response = requests.get(base, headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT)
+    def _list(self, base, headers, page=1, status=None):
+        params = {"page": max(1, int(page)), "size": 5}
+        if status:
+            params["status"] = status
+        response = requests.get(
+            base, headers=headers, params=params, timeout=PRODUCT_REQUEST_TIMEOUT
+        )
         if response.status_code == 401:
             return "Your session has expired. Please log in again."
         if response.status_code != 200:
@@ -90,20 +118,42 @@ class OrderHandler(BaseIntentHandler):
         orders = payload.get("orders") if isinstance(payload, dict) else None
         if not isinstance(orders, list):
             return "Order service returned an unexpected response."
+        pagination = payload.get("pagination") if isinstance(payload, dict) else {}
+        pagination = pagination if isinstance(pagination, dict) else {}
+        current_page = int(pagination.get("page") or page)
+        total_pages = max(1, int(pagination.get("total_pages") or 1))
+        heading = f"Your {status or 'recent'} orders:" if status else "Your recent orders:"
         if not orders:
-            return "You have no orders."
-        lines = ["Your recent orders:", "[ORDER_CARDS]"]
-        for item in orders[:10]:
+            return heading + "\nNo orders found in this category.\n[ORDER_PAGINATION:%s:%s]" % (current_page, total_pages)
+        lines = [heading, "[ORDER_CARDS]"]
+        for item in orders:
             if not isinstance(item, dict) or item.get("order_id") is None:
                 continue
+            detail_response = requests.get(
+                f"{base}{item['order_id']}", headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT
+            )
+            if detail_response.status_code == 200:
+                detail = detail_response.json()
+                if isinstance(detail, dict) and str(detail.get("order_id")) == str(item["order_id"]):
+                    item = {**item, **detail}
             total = float(item.get("total_price") or 0)
-            status = str(item.get("status") or "unknown")
+            order_status = str(item.get("status") or "unknown")
             created = item.get("created_at") or item.get("order_date")
-            line = f"Order #{item.get('order_id')} | Status: {status} | Total: ₹{total:,.2f}"
+            item_summaries = []
+            for order_item in item.get("items") or []:
+                if not isinstance(order_item, dict):
+                    continue
+                name = order_item.get("product_name") or order_item.get("name") or "Item"
+                quantity = order_item.get("quantity") or 1
+                item_summaries.append(f"{name} × {quantity}")
+            line = f"Order #{item.get('order_id')} | Status: {order_status} | Total: ₹{total:,.2f}"
             if created:
                 line += f" | Date: {created}"
+            if item_summaries:
+                line += " | Items: " + ", ".join(item_summaries[:3])
             lines.append(line)
         lines.append("[/ORDER_CARDS]")
+        lines.append(f"[ORDER_PAGINATION:{current_page}:{total_pages}]")
         return "\n".join(lines)
 
     def _fetch_selected_order(self, base, headers, order_id=None):
@@ -222,6 +272,75 @@ class OrderHandler(BaseIntentHandler):
                 "I will show the order and ask you to confirm before submitting cancellation."
             )
 
+        multi_confirmation = re.search(
+            r"\bconfirm\s+(?:the\s+)?(?:cancel|cancellation)\s+(?:of\s+)?orders\s*((?:#?\s*\d+\s*,?\s*)+)",
+            text,
+            re.I,
+        )
+        if multi_confirmation:
+            order_ids = re.findall(r"\d+", multi_confirmation.group(1))
+            if not order_ids:
+                return "Please select at least one placed order."
+            selected_orders = []
+            for order_id in order_ids:
+                check = requests.get(
+                    f"{base}{order_id}", headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT
+                )
+                if check.status_code in {401, 403, 404}:
+                    return f"Order #{order_id} could not be verified for your account. No selected orders were cancelled."
+                if check.status_code != 200:
+                    return "Could not verify every selected order. No selected orders were cancelled."
+                order = check.json()
+                if str(order.get("order_id")) != str(order_id) or str(order.get("status", "")).lower() != "placed":
+                    return f"Order #{order_id} is no longer eligible. No selected orders were cancelled."
+                selected_orders.append(order)
+            results = []
+            for order in selected_orders:
+                order_id = str(order["order_id"])
+                cancelled = requests.patch(
+                    f"{base}{order_id}/cancel", headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT
+                )
+                if cancelled.status_code == 200:
+                    cancel_result = cancelled.json()
+                    if isinstance(cancel_result, dict) and cancel_result.get("stock_restored") is True:
+                        results.append(f"Order #{order_id}: cancelled; stock restored")
+                    else:
+                        results.append(f"Order #{order_id}: cancelled; stock restoration not confirmed")
+                else:
+                    results.append(f"Order #{order_id}: cancellation not confirmed")
+            return "Cancellation results:\n" + "\n".join(results) + "\nPlease review your updated recent orders."
+
+        multi_selection = re.search(
+            r"\b(?:review|select)\s+(?:cancellation\s+for\s+)?orders?\s*((?:#?\s*\d+\s*,?\s*)+)",
+            text,
+            re.I,
+        )
+        if multi_selection:
+            order_ids = re.findall(r"\d+", multi_selection.group(1))
+            if not order_ids:
+                return "Please select at least one placed order."
+            selected_orders = []
+            for order_id in order_ids:
+                selected_response = requests.get(
+                    f"{base}{order_id}", headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT
+                )
+                if selected_response.status_code in {401, 403, 404}:
+                    return f"Order #{order_id} could not be found for your account."
+                if selected_response.status_code != 200:
+                    return "Could not verify every selected order. Please try again."
+                selected = selected_response.json()
+                if str(selected.get("status", "")).lower() != "placed":
+                    return f"Order #{order_id} is not eligible for cancellation."
+                selected_orders.append(selected)
+            lines = [f"[CANCEL_ORDER_CONFIRM:{','.join(order_ids)}]Review these orders before cancelling:"]
+            for selected in selected_orders:
+                lines.append(f"Order #{selected.get('order_id')} · Total ₹{float(selected.get('total_price') or 0):,.2f}")
+                for item in selected.get("items") or []:
+                    if isinstance(item, dict):
+                        lines.append(f"- {item.get('product_name') or item.get('name') or 'Item'} × {item.get('quantity') or 1}")
+            lines.append("Are these the orders you want to cancel? No cancellation has been submitted yet.")
+            return "\n".join(lines)
+
         confirmation = re.search(
             r"\bconfirm\s+(?:the\s+)?(?:cancel|cancellation)\s+"
             r"(?:of\s+)?order\s*#?\s*(\d+)\b",
@@ -242,7 +361,13 @@ class OrderHandler(BaseIntentHandler):
                     return "Could not verify that order. Please try again."
                 selected = selected_response.json()
             else:
-                response = requests.get(base, headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT)
+                page_match = re.search(r"\bpage\s+(\d+)\b", lower)
+                cancel_page = max(1, int(page_match.group(1))) if page_match else 1
+                response = requests.get(
+                    base, headers=headers,
+                    params={"page": cancel_page, "size": 5, "status": "placed"},
+                    timeout=PRODUCT_REQUEST_TIMEOUT,
+                )
                 if response.status_code == 401:
                     return "Your session has expired. Please log in again."
                 if response.status_code != 200:
@@ -262,20 +387,34 @@ class OrderHandler(BaseIntentHandler):
                     "Choose the placed order you want to cancel:",
                     "[CANCEL_ORDER_OPTIONS]",
                 ]
-                for item in eligible[:10]:
+                for item in eligible:
                     order_number = item.get("order_id")
+                    detail_response = requests.get(
+                        f"{base}{order_number}", headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT
+                    )
+                    if detail_response.status_code == 200:
+                        detail = detail_response.json()
+                        if isinstance(detail, dict) and str(detail.get("order_id")) == str(order_number):
+                            item = {**item, **detail}
                     total = float(item.get("total_price") or 0)
+                    created = item.get("created_at") or item.get("order_date")
                     item_names = [
-                        str(order_item.get("product_name") or order_item.get("name") or "Item")
+                        f"{order_item.get('product_name') or order_item.get('name') or 'Item'} × {order_item.get('quantity') or 1}"
                         for order_item in (item.get("items") or [])
                         if isinstance(order_item, dict)
                     ]
                     summary = ", ".join(item_names[:3])
                     suffix = f" | Items: {summary}" if summary else ""
+                    date_suffix = f" | Date: {created}" if created else ""
                     lines.append(
-                        f"Order #{order_number} | Total: ₹{total:,.2f}{suffix}"
+                        f"Order #{order_number} | Total: ₹{total:,.2f}{date_suffix}{suffix}"
                     )
                 lines.append("[/CANCEL_ORDER_OPTIONS]")
+                pagination = payload.get("pagination") if isinstance(payload, dict) else {}
+                pagination = pagination if isinstance(pagination, dict) else {}
+                current_page = int(pagination.get("page") or cancel_page)
+                total_pages = max(1, int(pagination.get("total_pages") or 1))
+                lines.append(f"[ORDER_PAGINATION:{current_page}:{total_pages}]")
                 return "\n".join(lines)
 
             order_id = selected.get("order_id", order_id if explicit else None)

@@ -76,7 +76,15 @@ def _detect_rule_intent(message: str):
     if not has_catalogue_request and any(re.search(pattern, msg) for pattern in greeting_patterns):
         return "greeting", 0.96, "rule_v4"
 
+    # Short customer phrases such as "orders", "my order", and "recent orders"
+    # should open the order centre without technical wording.
+    if re.fullmatch(r"(?:my\s+)?(?:orders?|recent\s+orders?)", msg):
+        return "show_orders", 0.98, "rule_v8"
+
     # Explicit order lifecycle actions take precedence over generic order lookup.
+    if re.fullmatch(r"(?:please\s+)?cancel(?:\s+(?:an?|my|the|this|that)\s+)?(?:order)?", msg):
+        return "cancel_order", 0.98, "rule_v8"
+
     if re.search(r"\b(confirm|place)\s+(?:my\s+)?(?:checkout|order)\b|\bconfirm checkout\b", msg):
         return "checkout_confirm", 0.98, "rule_v5"
     if re.search(r"\b(checkout|proceed to checkout|go to checkout)\b", msg):
@@ -89,6 +97,12 @@ def _detect_rule_intent(message: str):
         msg,
     ):
         return "cancel_order", 0.97, "rule_v5"
+    if re.search(
+        r"\b(?:show|view|list|see)\b.*\b(?:placed|cancelled|canceled|processing|shipped|delivered|failed)\s+orders?\b",
+        msg,
+    ) or re.fullmatch(r"(?:my\s+)?(?:placed|cancelled|canceled|processing|shipped|delivered|failed)\s+orders?", msg):
+        return "show_orders", 0.98, "rule_v8"
+
     # Payment and direct order-status questions must not fall through to order listing.
     if re.search(
         r"\b(payment|paid|refund)\b.*\b(status|state|successful|complete|completed|received)\b|"
@@ -107,7 +121,7 @@ def _detect_rule_intent(message: str):
 
     # Delivery and parcel questions must be classified before the broad factual-question rule.
     track_order_pattern = (
-        r"\b(track|tracking)\b|"
+        r"\b(track|tracking|shipping)\b|"
         r"\b(?:delivery|shipment)\s+(?:status|update|details)\b|"
         r"\bstatus\s+of\s+(?:my|the)\s+(?:(?:latest|recent|last)\s+)?order\b|"
         r"\bwhere(?:\x27s| is)\s+(?:(?:my|the)\s+)?(?:(?:latest|recent|last)\s+)?(?:package|parcel|shipment|order)\b"
@@ -117,6 +131,9 @@ def _detect_rule_intent(message: str):
 
     if re.search(r"\b(order|orders)\b.*\b(details?|items?)\b|\b(details?|items?)\b.*\b(order|orders)\b", msg):
         return "show_order_details", 0.94, "rule_v5"
+
+    if re.search(r"\b(?:show|view|list|see)\b.*\borders?\b", msg):
+        return "show_orders", 0.96, "rule_v8"
 
     # Discount calculations are estimates only and never mutate cart prices.
     if re.search(r"\b(discount|save|savings|off)\b", msg) and re.search(r"\b(cart|basket)\b", msg):

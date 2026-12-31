@@ -72,7 +72,16 @@ class OrderHandler(BaseIntentHandler):
                     return self._details(base, headers, detail_match.group(1))
                 if re.search(r"\b(latest|last|recent)\b", text):
                     return self._latest_details(base, headers)
-            return self._list(base, headers)
+            status_match = re.search(
+                r"\b(placed|cancelled|canceled|processing|shipped|delivered|failed)\s+orders?\b",
+                text,
+            )
+            page_match = re.search(r"\bpage\s+(\d+)\b", text)
+            requested_status = status_match.group(1) if status_match else None
+            if requested_status == "canceled":
+                requested_status = "cancelled"
+            requested_page = max(1, int(page_match.group(1))) if page_match else 1
+            return self._list(base, headers, page=requested_page, status=requested_status)
         except requests.Timeout:
             return "Order service took too long to respond. Please try again."
         except requests.RequestException:
@@ -80,8 +89,13 @@ class OrderHandler(BaseIntentHandler):
         except (ValueError, TypeError):
             return "Order service returned invalid data."
 
-    def _list(self, base, headers):
-        response = requests.get(base, headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT)
+    def _list(self, base, headers, page=1, status=None):
+        params = {"page": max(1, int(page)), "size": 5}
+        if status:
+            params["status"] = status
+        response = requests.get(
+            base, headers=headers, params=params, timeout=PRODUCT_REQUEST_TIMEOUT
+        )
         if response.status_code == 401:
             return "Your session has expired. Please log in again."
         if response.status_code != 200:
@@ -90,20 +104,35 @@ class OrderHandler(BaseIntentHandler):
         orders = payload.get("orders") if isinstance(payload, dict) else None
         if not isinstance(orders, list):
             return "Order service returned an unexpected response."
+        pagination = payload.get("pagination") if isinstance(payload, dict) else {}
+        pagination = pagination if isinstance(pagination, dict) else {}
+        current_page = int(pagination.get("page") or page)
+        total_pages = max(1, int(pagination.get("total_pages") or 1))
+        heading = f"Your {status or 'recent'} orders:" if status else "Your recent orders:"
         if not orders:
-            return "You have no orders."
-        lines = ["Your recent orders:", "[ORDER_CARDS]"]
-        for item in orders[:10]:
+            return heading + "\nNo orders found in this category.\n[ORDER_PAGINATION:%s:%s]" % (current_page, total_pages)
+        lines = [heading, "[ORDER_CARDS]"]
+        for item in orders:
             if not isinstance(item, dict) or item.get("order_id") is None:
                 continue
             total = float(item.get("total_price") or 0)
-            status = str(item.get("status") or "unknown")
+            order_status = str(item.get("status") or "unknown")
             created = item.get("created_at") or item.get("order_date")
-            line = f"Order #{item.get('order_id')} | Status: {status} | Total: ₹{total:,.2f}"
+            item_summaries = []
+            for order_item in item.get("items") or []:
+                if not isinstance(order_item, dict):
+                    continue
+                name = order_item.get("product_name") or order_item.get("name") or "Item"
+                quantity = order_item.get("quantity") or 1
+                item_summaries.append(f"{name} × {quantity}")
+            line = f"Order #{item.get('order_id')} | Status: {order_status} | Total: ₹{total:,.2f}"
             if created:
                 line += f" | Date: {created}"
+            if item_summaries:
+                line += " | Items: " + ", ".join(item_summaries[:3])
             lines.append(line)
         lines.append("[/ORDER_CARDS]")
+        lines.append(f"[ORDER_PAGINATION:{current_page}:{total_pages}]")
         return "\n".join(lines)
 
     def _fetch_selected_order(self, base, headers, order_id=None):

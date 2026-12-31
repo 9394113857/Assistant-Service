@@ -301,7 +301,11 @@ class OrderHandler(BaseIntentHandler):
                     f"{base}{order_id}/cancel", headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT
                 )
                 if cancelled.status_code == 200:
-                    results.append(f"Order #{order_id}: cancelled")
+                    cancel_result = cancelled.json()
+                    if isinstance(cancel_result, dict) and cancel_result.get("stock_restored") is True:
+                        results.append(f"Order #{order_id}: cancelled; stock restored")
+                    else:
+                        results.append(f"Order #{order_id}: cancelled; stock restoration not confirmed")
                 else:
                     results.append(f"Order #{order_id}: cancellation not confirmed")
             return "Cancellation results:\n" + "\n".join(results) + "\nPlease review your updated recent orders."

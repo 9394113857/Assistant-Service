@@ -154,7 +154,7 @@ class OrderHandler(BaseIntentHandler):
             )
             if detail_response.status_code == 200:
                 detail = detail_response.json()
-                if isinstance(detail, dict) and str(detail.get("order_id")) == str(item["order_id"]):
+                if isinstance(detail, dict) and str(detail.get("order_id") or detail.get("id")) == str(order_id):
                     item = {**item, **detail}
             total = float(item.get("total_price") or 0)
             order_status = str(item.get("status") or "unknown")

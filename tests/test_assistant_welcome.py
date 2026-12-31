@@ -17,19 +17,22 @@ class AssistantWelcomeTests(unittest.TestCase):
         return {"Authorization": f"Bearer {token}"}
 
     def test_guest_gets_public_welcome_without_profile_or_cart_lookup(self):
-        with patch("app.routes.assistant_routes.requests.get") as get_request:
-            response = self.client.get("/api/v1/assistant/welcome")
+        with patch("app.routes.assistant_routes._india_greeting", return_value="Good afternoon 🌤"):
+            with patch("app.routes.assistant_routes.requests.get") as get_request:
+                response = self.client.get("/api/v1/assistant/welcome")
 
         self.assertEqual(response.status_code, 200)
         payload = response.get_json()
         self.assertFalse(payload["authenticated"])
         self.assertEqual(payload["cart_status"], "not_checked")
+        self.assertIn("Good afternoon", payload["greeting"])
         self.assertEqual([group["title"] for group in payload["suggestions"]], ["Discover"])
         get_request.assert_not_called()
 
+    @patch("app.routes.assistant_routes._india_greeting", return_value="Good afternoon 🌤")
     @patch("app.routes.assistant_routes._cart_endpoint", return_value="https://cart.example/api/cart/")
     @patch("app.routes.assistant_routes.requests.get")
-    def test_authenticated_user_gets_name_and_cart_aware_suggestions(self, get_request, _cart_url):
+    def test_authenticated_user_gets_name_and_cart_aware_suggestions(self, get_request, _cart_url, _greeting):
         profile = Mock(status_code=200)
         profile.json.return_value = {
             "user_id": "123",
@@ -52,7 +55,8 @@ class AssistantWelcomeTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         payload = response.get_json()
         self.assertTrue(payload["authenticated"])
-        self.assertIn("Hey Maya", payload["greeting"])
+        self.assertIn("Good afternoon", payload["greeting"])
+        self.assertIn("Maya", payload["greeting"])
         self.assertEqual(payload["cart_status"], "has_items")
         self.assertEqual(payload["cart_item_count"], 2)
         self.assertEqual(payload["cart_quantity"], 3)
@@ -62,9 +66,10 @@ class AssistantWelcomeTests(unittest.TestCase):
         )
         self.assertEqual(get_request.call_count, 2)
 
+    @patch("app.routes.assistant_routes._india_greeting", return_value="Good afternoon 🌤")
     @patch("app.routes.assistant_routes._cart_endpoint", return_value="https://cart.example/api/cart/")
     @patch("app.routes.assistant_routes.requests.get")
-    def test_authenticated_user_with_empty_cart_gets_neutral_welcome(self, get_request, _cart_url):
+    def test_authenticated_user_with_empty_cart_gets_neutral_welcome(self, get_request, _cart_url, _greeting):
         profile = Mock(status_code=200)
         profile.json.return_value = {
             "user_id": "123",

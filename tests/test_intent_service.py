@@ -296,8 +296,6 @@ class IntentServiceTests(unittest.TestCase):
         self.assertEqual(detect_intent("ff")[0], "unknown")
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
     def test_short_order_phrases_open_order_centre(self):
@@ -322,3 +320,7 @@ if __name__ == "__main__":
     def test_short_cancel_and_shipping_phrases_are_recognized(self):
         self.assertEqual(detect_intent("cancel")[0], "cancel_order")
         self.assertEqual(detect_intent("shipping")[0], "track_order")
+
+
+if __name__ == "__main__":
+    unittest.main()

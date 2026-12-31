@@ -350,7 +350,13 @@ class OrderHandler(BaseIntentHandler):
                     return "Could not verify that order. Please try again."
                 selected = selected_response.json()
             else:
-                response = requests.get(base, headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT)
+                page_match = re.search(r"\bpage\s+(\d+)\b", lower)
+                cancel_page = max(1, int(page_match.group(1))) if page_match else 1
+                response = requests.get(
+                    base, headers=headers,
+                    params={"page": cancel_page, "size": 5, "status": "placed"},
+                    timeout=PRODUCT_REQUEST_TIMEOUT,
+                )
                 if response.status_code == 401:
                     return "Your session has expired. Please log in again."
                 if response.status_code != 200:
@@ -374,7 +380,7 @@ class OrderHandler(BaseIntentHandler):
                     order_number = item.get("order_id")
                     total = float(item.get("total_price") or 0)
                     item_names = [
-                        str(order_item.get("product_name") or order_item.get("name") or "Item")
+                        f"{order_item.get('product_name') or order_item.get('name') or 'Item'} × {order_item.get('quantity') or 1}"
                         for order_item in (item.get("items") or [])
                         if isinstance(order_item, dict)
                     ]
@@ -384,6 +390,11 @@ class OrderHandler(BaseIntentHandler):
                         f"Order #{order_number} | Total: ₹{total:,.2f}{suffix}"
                     )
                 lines.append("[/CANCEL_ORDER_OPTIONS]")
+                pagination = payload.get("pagination") if isinstance(payload, dict) else {}
+                pagination = pagination if isinstance(pagination, dict) else {}
+                current_page = int(pagination.get("page") or cancel_page)
+                total_pages = max(1, int(pagination.get("total_pages") or 1))
+                lines.append(f"[ORDER_PAGINATION:{current_page}:{total_pages}]")
                 return "\n".join(lines)
 
             order_id = selected.get("order_id", order_id if explicit else None)

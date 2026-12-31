@@ -251,6 +251,71 @@ class OrderHandler(BaseIntentHandler):
                 "I will show the order and ask you to confirm before submitting cancellation."
             )
 
+        multi_confirmation = re.search(
+            r"\bconfirm\s+(?:the\s+)?(?:cancel|cancellation)\s+(?:of\s+)?orders?\s*((?:#?\s*\d+\s*,?\s*)+)",
+            text,
+            re.I,
+        )
+        if multi_confirmation:
+            order_ids = re.findall(r"\d+", multi_confirmation.group(1))
+            if not order_ids:
+                return "Please select at least one placed order."
+            selected_orders = []
+            for order_id in order_ids:
+                check = requests.get(
+                    f"{base}{order_id}", headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT
+                )
+                if check.status_code in {401, 403, 404}:
+                    return f"Order #{order_id} could not be verified for your account. No selected orders were cancelled."
+                if check.status_code != 200:
+                    return "Could not verify every selected order. No selected orders were cancelled."
+                order = check.json()
+                if str(order.get("order_id")) != str(order_id) or str(order.get("status", "")).lower() != "placed":
+                    return f"Order #{order_id} is no longer eligible. No selected orders were cancelled."
+                selected_orders.append(order)
+            results = []
+            for order in selected_orders:
+                order_id = str(order["order_id"])
+                cancelled = requests.patch(
+                    f"{base}{order_id}/cancel", headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT
+                )
+                if cancelled.status_code == 200:
+                    results.append(f"Order #{order_id}: cancelled")
+                else:
+                    results.append(f"Order #{order_id}: cancellation not confirmed")
+            return "Cancellation results:\n" + "\n".join(results) + "\nPlease review your updated recent orders."
+
+        multi_selection = re.search(
+            r"\b(?:review|select)\s+(?:cancellation\s+for\s+)?orders?\s*((?:#?\s*\d+\s*,?\s*)+)",
+            text,
+            re.I,
+        )
+        if multi_selection:
+            order_ids = re.findall(r"\d+", multi_selection.group(1))
+            if not order_ids:
+                return "Please select at least one placed order."
+            selected_orders = []
+            for order_id in order_ids:
+                selected_response = requests.get(
+                    f"{base}{order_id}", headers=headers, timeout=PRODUCT_REQUEST_TIMEOUT
+                )
+                if selected_response.status_code in {401, 403, 404}:
+                    return f"Order #{order_id} could not be found for your account."
+                if selected_response.status_code != 200:
+                    return "Could not verify every selected order. Please try again."
+                selected = selected_response.json()
+                if str(selected.get("status", "")).lower() != "placed":
+                    return f"Order #{order_id} is not eligible for cancellation."
+                selected_orders.append(selected)
+            lines = [f"[CANCEL_ORDER_CONFIRM:{','.join(order_ids)}]Review these orders before cancelling:"]
+            for selected in selected_orders:
+                lines.append(f"Order #{selected.get('order_id')} · Total ₹{float(selected.get('total_price') or 0):,.2f}")
+                for item in selected.get("items") or []:
+                    if isinstance(item, dict):
+                        lines.append(f"- {item.get('product_name') or item.get('name') or 'Item'} × {item.get('quantity') or 1}")
+            lines.append("No cancellation has been submitted yet.")
+            return "\n".join(lines)
+
         confirmation = re.search(
             r"\bconfirm\s+(?:the\s+)?(?:cancel|cancellation)\s+"
             r"(?:of\s+)?order\s*#?\s*(\d+)\b",

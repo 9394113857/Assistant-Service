@@ -34,6 +34,22 @@ class IntentServiceTests(unittest.TestCase):
                 self.assertGreaterEqual(confidence, 0.60)
                 self.assertEqual(version, "rule_v4")
 
+    def test_explicit_login_commands_are_recognized(self):
+        cases = (
+            "login",
+            "Login now",
+            "please log in",
+            "I want to login",
+            "I need to sign in",
+            "show login",
+        )
+        for message in cases:
+            with self.subTest(message=message):
+                intent, confidence, version = detect_intent(message)
+                self.assertEqual(intent, "login")
+                self.assertGreaterEqual(confidence, 0.95)
+                self.assertEqual(version, "rule_v10")
+
     def test_ecommerce_intents_keep_public_search_separate_from_private_actions(self):
         cases = {
             "show products": "show_products",

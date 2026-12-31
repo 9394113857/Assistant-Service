@@ -149,7 +149,13 @@ def process_user_message(user_id, message, conversation_id=None, guest_owner_id=
         message, conversation_context
     )
     guest_reply = guest_login_message(intent) if user_id is None else None
-    if memory_reply and profile_product_query:
+    if intent == "login":
+        assistant_reply = (
+            "Please log in using the Login now button in the chat. You can continue browsing as a guest."
+            if user_id is None
+            else "You're already logged in. I can help you continue shopping."
+        )
+    elif memory_reply and profile_product_query:
         # Profile-based catalogue discovery is public and uses the same live
         # product catalogue for guests and authenticated customers. It does not
         # invoke purchase-history recommendations or account-specific APIs.
